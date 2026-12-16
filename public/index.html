@@ -79,6 +79,8 @@ button,input{font:inherit;color:inherit}
 .feed div,.lb div{font-size:14px;padding:3px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
 .feed .L{border-left:4px solid var(--a);padding-left:8px}.feed .R{border-left:4px solid var(--b);padding-left:8px}
 .feed .dead{opacity:.5;text-decoration:line-through}
+.daily{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.daily .lb div{font-size:14px}
 .end{text-align:center}.end .big{font-size:32px;font-weight:900;letter-spacing:-.5px;margin:4px 0}.end .lb{text-align:left;margin-top:12px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -101,10 +103,14 @@ button,input{font:inherit;color:inherit}
   <div class="lbl">Your name</div>
   <input class="in" id="myName" maxlength="12" placeholder="Name" autocomplete="off">
   <button class="btn" id="quickBtn">Quick match</button>
-  <button class="btn alt" id="createBtn">Create a private room</button>
+  <button class="btn alt" id="dailyBtn">Daily challenge</button>
+  <button class="btn ghost" id="createBtn">Create a private room</button>
   <div class="lbl">Or join a friend</div>
   <div class="two"><input class="in" id="codeIn" maxlength="4" placeholder="CODE" autocomplete="off"><button class="btn" id="joinBtn">Join</button></div>
   <div class="err" id="homeErr" aria-live="polite"></div>
+  <div class="daily"><div class="lbl" style="margin-top:0">Today's daily challenge</div>
+    <p class="sub" style="margin-bottom:6px">Solo run: the same 6 categories for everyone today. Score as many pull points as you can. Your best run counts.</p>
+    <div class="lb" id="dailyTop"><div style="color:var(--mut)">Loading…</div></div></div>
 </section>
 
 <section class="card hide" id="wait"><h2 id="waitTitle">Connecting…</h2><p class="sub" id="waitSub"></p><button class="btn ghost" id="waitBack">Back</button></section>
@@ -137,7 +143,7 @@ button,input{font:inherit;color:inherit}
 </section>
 
 <section class="card hide end" id="over">
-  <div class="big" id="endTitle"></div><div class="sub" id="endSub"></div><div class="lb" id="endLb"></div>
+  <div class="big" id="endTitle"></div><div class="sub" id="endSub"></div><div class="lb" id="endLb"></div><div class="hide" id="endBoardWrap" style="text-align:left"><div class="lbl">Today's top 10</div><div class="lb" id="endBoard"></div></div>
   <button class="btn" id="againBtn">Play again</button>
   <button class="btn ghost" id="leaveBtn2">Leave</button>
 </section>
@@ -149,35 +155,55 @@ const TC=Object.fromEntries(TIERS.map(t=>[t[0],t[2]]));
 const TEAM={L:"Teal",R:"Coral"};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-$("tierLegend").innerHTML=TIERS.map(t=>`<div style="background:${t[2]}"><b>+${t[1]}</b>${t[0]}<br>${t[3]}</div>`).join("");
+function legend(){$("tierLegend").innerHTML=TIERS.map(t=>`<div style="background:${t[2]}"><b>+${t[1]}</b>${t[0]}<br>${t[3]}</div>`).join("")}
+legend();
+const board=(rows,me)=>rows.length?rows.map((e,i)=>`<div${me&&e.nm===me?' style="font-weight:800"':""}><span>${i+1}. ${esc(e.nm)}</span><b>${e.sc}</b></div>`).join(""):'<div style="color:var(--mut)">Nobody has played today yet. Be first!</div>';
+function loadHome(){fetch("/api/home").then(r=>r.json()).then(d=>{d.pulls.forEach((p,i)=>TIERS[i][1]=p);legend();$("dailyTop").innerHTML=board(d.top,$("myName").value.trim())}).catch(()=>{$("dailyTop").innerHTML='<div style="color:var(--mut)">Leaderboard unavailable right now.</div>'})}
+loadHome();
 try{const n=localStorage.getItem("rr-name");if(n)$("myName").value=n}catch(e){}
 
-let ws=null,st=null,recvAt=0,lastPi=-1,seenEv=null,wantLeave=false,toastT=null,waiting=false;
+let ws=null,st=null,recvAt=0,lastPi=-1,seenEv=null,wantLeave=false,toastT=null,waiting=false,retries=0,retryT=null;
+/* Reconnect: remember our seat so a dropped connection or a page reload can take it back (server keeps it 30s). */
+const RKEY="rr-seat";
+function saveSeat(){try{if(st&&st.ph==="play")sessionStorage.setItem(RKEY,JSON.stringify({code:st.code,pid:st.you,key:st.rk,at:Date.now()}));else sessionStorage.removeItem(RKEY)}catch(e){}}
+function getSeat(){try{const v=JSON.parse(sessionStorage.getItem(RKEY));return v&&Date.now()-v.at<28000?v:null}catch(e){return null}}
+function clearSeat(){try{sessionStorage.removeItem(RKEY)}catch(e){}}
+function tryResume(){
+  const seat=getSeat();
+  if(!seat||retries>=12){retries=0;clearSeat();waiting=false;$("homeErr").textContent="Connection lost and the match couldn't be rejoined.";render();return}
+  retries++;wait("Reconnecting…");$("waitSub").textContent="Your seat is saved for a few seconds. Attempt "+retries+".";
+  connect(()=>send({t:"resume",code:seat.code,pid:seat.pid,key:seat.key}),true);
+}
 
 function send(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
-function connect(then){
+function connect(then,isRetry){
   if(ws&&ws.readyState===1){then();return}
+  clearTimeout(retryT);
   const nm=($("myName").value.trim()||"").slice(0,12);
   try{localStorage.setItem("rr-name",nm)}catch(e){}
   $("homeErr").textContent="";st=null;wantLeave=false;
   ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host);
   ws.onopen=()=>{send({t:"hello",nm});then()};
   ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}handle(m)};
-  ws.onclose=()=>{const had=st;waiting=false;ws=null;st=null;if(!wantLeave){$("homeErr").textContent=had?"Connection lost. Please try again.":"Couldn't reach the server.";}render()};
+  ws.onclose=()=>{
+    const had=st;ws=null;st=null;
+    if(!wantLeave&&(isRetry||(had&&had.ph==="play"))&&getSeat()){retryT=setTimeout(tryResume,isRetry?2000:300);return}
+    waiting=false;if(!wantLeave){$("homeErr").textContent=had?"Connection lost. Please try again.":"Couldn't reach the server.";}render()};
 }
 function handle(m){
   if(m.t==="state"){
     if(seenEv===null){seenEv=new Set(m.fd.map(f=>f[0]))}
-    waiting=false;st=m;recvAt=Date.now();render();
+    waiting=false;retries=0;st=m;recvAt=Date.now();saveSeat();render();
   }else if(m.t==="res"){
     if(m.nomatch){toast("Not on the list. Try another!","bad");shake()}
     else if(m.taken)toast(m.name+" was already taken","bad");
     else toast(m.name+": "+m.tier+" +"+m.pull+"!",null,TC[m.tier]);
-  }else if(m.t==="err"){waiting=false;$("homeErr").textContent=m.msg;st=null;render()}
-  else if(m.t==="left"){waiting=false;st=null;seenEv=null;if(m.why)$("homeErr").textContent=m.why;render()}
+  }else if(m.t==="err"){waiting=false;retries=0;if(m.resume)clearSeat();$("homeErr").textContent=m.msg;st=null;render()}
+  else if(m.t==="left"){waiting=false;st=null;seenEv=null;clearSeat();if(m.why)$("homeErr").textContent=m.why;render()}
 }
-function leave(){wantLeave=true;waiting=false;send({t:"leave"});st=null;seenEv=null;lastPi=-1;render()}
+function leave(){wantLeave=true;waiting=false;clearTimeout(retryT);retries=0;clearSeat();send({t:"leave"});st=null;seenEv=null;lastPi=-1;render()}
 $("quickBtn").onclick=()=>{wait("Finding a match…");connect(()=>send({t:"quick"}))};
+$("dailyBtn").onclick=()=>{wait("Starting today's challenge…");connect(()=>send({t:"daily"}))};
 $("createBtn").onclick=()=>{wait("Creating room…");connect(()=>send({t:"create"}))};
 $("joinBtn").onclick=join;$("codeIn").addEventListener("keydown",e=>{if(e.key==="Enter")join()});
 function join(){const c=$("codeIn").value.trim().toUpperCase();if(c.length!==4){$("homeErr").textContent="Enter the 4-letter room code.";return}wait("Joining "+c+"…");connect(()=>send({t:"join",code:c}))}
@@ -187,7 +213,7 @@ $("swapBtn").onclick=()=>{const me=mine();if(me)send({t:"team",tm:me.tm==="L"?"R
 $("addBotL").onclick=()=>send({t:"bot",add:true,tm:"L"});$("addBotR").onclick=()=>send({t:"bot",add:true,tm:"R"});$("delBot").onclick=()=>send({t:"bot",add:false});
 document.querySelectorAll("[data-lv]").forEach(b=>b.onclick=()=>send({t:"lvl",lv:b.dataset.lv}));
 $("startBtn").onclick=()=>send({t:"start"});
-$("againBtn").onclick=()=>{if(st&&st.pub){seenEv=null;lastPi=-1;st=null;wait("Finding a match…");send({t:"quick"})}else send({t:"again"})};
+$("againBtn").onclick=()=>{if(st&&st.daily){seenEv=null;lastPi=-1;st=null;wait("Starting today's challenge…");send({t:"daily"})}else if(st&&st.pub){seenEv=null;lastPi=-1;st=null;wait("Finding a match…");send({t:"quick"})}else send({t:"again"})};
 $("form").addEventListener("submit",ev=>{ev.preventDefault();const v=$("inp").value.trim();$("inp").value="";if(!v||!st||st.ph!=="play")return;send({t:"ans",text:v})});
 
 function toast(txt,kind,color){const f=$("fb");f.textContent=txt;f.style.color=color||(kind==="bad"?"#d9382c":"var(--ink)");clearTimeout(toastT);toastT=setTimeout(()=>{f.textContent=""},2500)}
@@ -195,24 +221,24 @@ function shake(){const f=$("form");f.classList.remove("shake");void f.offsetWidt
 function show(id){["home","wait","lobby","play","over"].forEach(x=>$(x).classList.toggle("hide",x!==id))}
 function mine(){return st&&st.pl.find(p=>p.id===st.you)}
 function setArena(s,lim,cL,cR){
-  const x=50-(s/lim)*46;$("knot").style.left=x+"%";
+  s=Math.max(-lim,Math.min(lim,s));const x=50-(s/lim)*46;$("knot").style.left=x+"%";
   $("avL").style.left=Math.max(12,Math.min(88,x-16))+"%";$("avR").style.left=Math.max(12,Math.min(88,x+16))+"%";
   $("cnL").textContent=cL;$("cnR").textContent=cR;
-  $("lead").textContent=!st?"Rare answers pull harder. Drag the flag into your end zone!":s===0?"Dead even. First to "+lim+" wins.":"Team "+TEAM[s>0?"L":"R"]+" leads by "+Math.abs(s)+" (first to "+lim+" wins)";
+  $("lead").textContent=st&&st.daily?"Daily score: "+st.s+". Rare answers score more!":!st?"Rare answers pull harder. Drag the flag into your end zone!":s===0?"Dead even. First to "+lim+" wins.":"Team "+TEAM[s>0?"L":"R"]+" leads by "+Math.abs(s)+" (first to "+lim+" wins)";
 }
-function floatPull(tm,p,s,lim){const d=document.createElement("div");d.className="fl";d.textContent="+"+p;d.style.left=(50-(s/lim)*46)+"%";d.style.color=tm==="L"?"var(--a)":"var(--b)";document.querySelector(".arena").appendChild(d);setTimeout(()=>d.remove(),1000)}
+function floatPull(tm,p,s,lim){s=Math.max(-lim,Math.min(lim,s));const d=document.createElement("div");d.className="fl";d.textContent="+"+p;d.style.left=(50-(s/lim)*46)+"%";d.style.color=tm==="L"?"var(--a)":"var(--b)";document.querySelector(".arena").appendChild(d);setTimeout(()=>d.remove(),1000)}
 const teamList=(pl,t,you)=>pl.filter(p=>p.tm===t).map(p=>`<div class="p${p.id===you?" you":""}">${esc(p.nm)}${p.bot?" (bot)":""}${p.id===you?" (you)":""}</div>`).join("")||'<div class="p" style="color:var(--mut)">empty</div>';
-const lb=(el,pl)=>{const rows=[...pl].filter(p=>p.sc>0).sort((a,b)=>b.sc-a.sc).slice(0,5);el.innerHTML=rows.length?rows.map(p=>`<div><span>${esc(p.nm)}</span><b>${p.sc}</b></div>`).join(""):'<div style="color:var(--mut)">No pulls yet</div>'};
+const lb=(el,pl)=>{const rows=[...pl].filter(p=>p.sc>0).sort((a,b)=>b.sc-a.sc).slice(0,5);el.innerHTML=rows.length?rows.map(p=>`<div><span>${esc(p.nm)}${p.off?" (reconnecting)":""}</span><b>${p.sc}</b></div>`).join(""):'<div style="color:var(--mut)">No pulls yet</div>'};
 
 function render(){
   if(!st){
     setArena(0,40,0,0);$("status").textContent="Live tug of war trivia";
-    if(!waiting)show("home");
+    if(!waiting){if($("home").classList.contains("hide"))loadHome();show("home")}
     return;
   }
   const me=mine(),cL=st.pl.filter(p=>p.tm==="L").length,cR=st.pl.filter(p=>p.tm==="R").length;
   setArena(st.s,st.lim,cL,cR);
-  $("status").textContent=st.pub?"Quick match":"Room "+st.code;
+  $("status").textContent=st.daily?"Daily challenge "+st.day:st.pub?"Quick match":"Room "+st.code;
   if(st.ph==="lobby"){
     show("lobby");const host=!st.pub&&st.host===st.you;
     $("privHead").classList.toggle("hide",st.pub);$("pubHead").classList.toggle("hide",!st.pub);$("roomCode").textContent=st.code;
@@ -224,7 +250,7 @@ function render(){
   }
   if(st.ph==="play"){
     show("play");$("catName").textContent=st.cat;
-    $("roundLbl").textContent="Prompt "+(st.pi+1)+" / "+st.np+(me?"  ·  You: Team "+TEAM[me.tm]:"");
+    $("roundLbl").textContent="Prompt "+(st.pi+1)+" / "+st.np+(st.daily?"  ·  Daily challenge":me?"  ·  You: Team "+TEAM[me.tm]:"");
     if(st.pi!==lastPi){lastPi=st.pi;$("catName").classList.remove("flash");void $("catName").offsetWidth;$("catName").classList.add("flash");$("inp").focus()}
     $("claimed").innerHTML=st.cl.map(c=>`<span class="chip ${c[1]}">${esc(c[0])} +${+c[2]}</span>`).join("")||'<span style="color:var(--mut);font-size:13px">Nothing yet. Be first!</span>';
     $("feed").innerHTML=st.fd.map(f=>`<div class="${f[4]}${f[3]?"":" dead"}"><span>${esc(f[1])}: ${esc(f[2])}</span><b>${f[3]?"+"+f[3]:"taken"}</b></div>`).join("")||'<div style="color:var(--mut)">Waiting for the first pull…</div>';
@@ -233,6 +259,16 @@ function render(){
     return;
   }
   show("over");
+  $("endBoardWrap").classList.toggle("hide",!st.daily);$("endLb").classList.toggle("hide",!!st.daily);
+  if(st.daily){
+    const r=st.result||{score:st.s};
+    $("endTitle").textContent="Daily score: "+r.score;
+    $("endSub").textContent=r.rank?"You're #"+r.rank+" today. Come back tomorrow for new categories!":"Come back tomorrow for new categories!";
+    $("endBoard").innerHTML=board(st.board||[],me&&me.nm);
+    $("againBtn").classList.remove("hide");$("againBtn").textContent="Try again";
+    return;
+  }
+  $("againBtn").textContent="Play again";
   const w=st.s>0?"L":st.s<0?"R":null;
   $("endTitle").textContent=!w?"Dead heat!":(me&&me.tm===w)?"Your team wins!":"Team "+TEAM[w]+" wins";
   $("endSub").textContent=!w?"Nobody could budge the rope.":Math.abs(st.s)>=st.lim?"They dragged the flag across the line.":"Ahead on the rope after "+st.np+" prompts.";
@@ -248,6 +284,7 @@ setInterval(()=>{
   }
 },200);
 render();
+if(getSeat())tryResume(); // page reloaded mid-match: take the seat back
 </script>
 </body>
 </html>

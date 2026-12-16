@@ -10,6 +10,12 @@ const TIERS = [
   { min: 0.25, name: "Epic", pull: 6 },
   { min: 0, name: "Legendary", pull: 9 },
 ];
+/* Tuning without editing code: set RR_PULLS="1,2,4,6,9" (Common..Legendary) on the host. */
+if (process.env.RR_PULLS) {
+  const p = process.env.RR_PULLS.split(",").map(Number);
+  if (p.length === TIERS.length && p.every(n => Number.isInteger(n) && n > 0 && n < 100)) TIERS.forEach((t, i) => (t.pull = p[i]));
+  else console.log("RR_PULLS ignored: needs 5 whole numbers like 1,2,4,6,9");
+}
 const tierOf = s => TIERS.find(t => s >= t.min);
 /* Normalise typed text so "C++", "Dunkin'", "Café" and "the Moon" compare sensibly. */
 const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")

@@ -11,7 +11,7 @@ The first player to claim an answer owns it for that category, so repeats pull n
 3. Open http://localhost:3000 in two browser tabs. Click "Quick match" in both.
    A lone player is given a bot after about 8 seconds.
 
-Run `npm test` to play a full automated match against the server (20 checks).
+Run `npm test` to play full automated matches against the server (30 checks).
 
 ## Put it on the internet
 
@@ -30,7 +30,7 @@ set `DATA_DIR` to its path, or move the stats into a database.
 
 - `server.js`: the referee. Rooms, quick match, bots, claims, scoring, rope. Clients only send
   typed text, so nobody can cheat by editing the page.
-- `categories.txt`: all categories and answers (72 categories, about 2,200 answers). A plain text file: one category per line, `Answer=share` separated by `;`, aliases with `/`. Add answers here, then run `npm run check`.
+- `categories.txt`: all categories and answers (102 categories, about 3,300 answers). A plain text file: one category per line, `Answer=share` separated by `;`, aliases with `/`. Add answers here, then run `npm run check`.
 - `data.js`: loads that file and does the answer matching (typos, plurals).
 - `check.js`: `npm run check` finds mistakes in the lists: duplicate answers, missing shares, categories with too few rare answers.
 - `public/index.html`: the whole client.
@@ -44,10 +44,32 @@ set `DATA_DIR` to its path, or move the stats into a database.
 `LIM` rope length to win (40), `N_PROMPTS` categories per match (6), `PROMPT_MS` time per
 category (30s), `MAX_PLAYERS` per room (12). Pull values per rarity tier are in `data.js` (the `TIERS` list).
 
+Two of these can be changed on the host without touching code, as environment variables
+(on Render: the service > Environment): `RR_LIM=40` and `RR_PULLS=1,2,4,6,9` (Common, Uncommon,
+Rare, Epic, Legendary). After a playtest, open `/api/balance` on the site to see how many points
+came from each rarity tier; it resets when the server restarts.
+
+## Modes
+
+- Quick match: public room, bots even out the teams.
+- Private room: share a 4-letter code; the host adds bots and starts.
+- Daily challenge: a solo run with the same 6 categories for everyone that day, and a top-10
+  leaderboard of best scores.
+
+If a player's connection drops during a match, their seat is kept for 30 seconds and the page
+rejoins by itself (reloading the page works too).
+
+## Automatic deploys
+
+`.github/workflows/test-and-deploy.yml` runs the checks on every push. To make pushes to `main`
+deploy by themselves: in Render open the service > Settings > Deploy Hook and copy the URL; in
+GitHub open the repo > Settings > Secrets and variables > Actions > New repository secret, name it
+`RENDER_DEPLOY_HOOK_URL` and paste the URL. Treat that URL like a password.
+
 ## Next steps
 
-1. Playtest with real people and watch whether players guess obscure answers or race for common ones.
+1. Playtest with real people, then read `/api/balance` to see whether rare answers are worth chasing.
 2. Grow the answer lists from `unmatched.json`. Stats are saved by category name and answer name, so you can safely edit and reorder `categories.txt` any time.
-3. Add accounts or nicknames with reconnect, and a daily challenge for retention.
+3. Save stats and daily leaderboards somewhere permanent (a database), since free hosts erase files.
 4. Moderation: a name filter, report button, and rate limits per IP.
 5. Money: cosmetics (rope and avatar skins), themed category packs, optional ads between matches.

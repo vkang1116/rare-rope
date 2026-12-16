@@ -1,0 +1,32 @@
+# Runs the checks on every push and pull request.
+# On a push to main, if the checks pass, it asks Render to deploy the new commit.
+# Setup (once): Render dashboard > rare-rope > Settings > Deploy Hook > copy the URL.
+# Then GitHub repo > Settings > Secrets and variables > Actions > New repository secret,
+# name RENDER_DEPLOY_HOOK_URL, paste the URL. Without the secret, the deploy step is skipped.
+name: Test and deploy
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask Render to deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "No RENDER_DEPLOY_HOOK_URL secret set, skipping deploy."; exit 0; fi
+          curl -fsS -X POST "$HOOK" > /dev/null && echo "Render deploy started."
