@@ -1,0 +1,93 @@
+"use strict";
+/* End-to-end test: starts the server in fast mode and plays it with fake clients. */
+const { spawn } = require("child_process");
+const WebSocket = require("ws");
+const fs = require("fs"), os = require("os"), path = require("path");
+const assert = require("assert");
+const PORT = 3100 + Math.floor(Math.random() * 500);
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "rr-"));
+const srv = spawn("node", ["server.js"], { env: { ...process.env, PORT, RR_FAST: "1", DATA_DIR: DATA }, stdio: ["ignore", "inherit", "inherit"] });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function client(name) {
+  const c = { st: null, res: [], errs: [] };
+  c.ws = new WebSocket("ws://127.0.0.1:" + PORT);
+  c.ready = new Promise(r => c.ws.on("open", () => { c.ws.send(JSON.stringify({ t: "hello", nm: name })); r(); }));
+  c.ws.on("message", d => { const m = JSON.parse(d); if (m.t === "state") c.st = m; else if (m.t === "res") c.res.push(m); else if (m.t === "err") c.errs.push(m); });
+  c.send = o => c.ws.send(JSON.stringify(o));
+  return c;
+}
+async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return; await sleep(30); } throw new Error("timeout: " + what); }
+(async () => {
+  await sleep(600);
+  const { CATS } = require("./data");
+  let ok = 0; const pass = m => { ok++; console.log("  ok -", m); };
+
+  // 1. static page + health
+  const html = await new Promise((res, rej) => require("http").get("http://127.0.0.1:" + PORT + "/", r => { let b = ""; r.on("data", d => b += d); r.on("end", () => res(b)); }).on("error", rej));
+  assert(html.includes("Rare")); pass("serves the game page");
+
+  // 2. quick match: two strangers end up in the same public room and a match auto-starts
+  const a = client("Ann"), b = client("Ben"); await a.ready; await b.ready;
+  a.send({ t: "quick" }); b.send({ t: "quick" });
+  await until(() => a.st && b.st, 3000, "states");
+  assert.strictEqual(a.st.code, b.st.code); pass("quick match puts players in one room");
+  await until(() => a.st.ph === "play", 5000, "auto start");
+  assert.notStrictEqual(a.st.pl.find(p => p.id === a.st.you).tm, b.st.pl.find(p => p.id === b.st.you).tm); pass("teams are balanced");
+  assert(a.st.cat && a.st.tl > 0); pass("match auto-starts with a category and timer");
+
+  // 3. answering: server-side matching, claims, taken, unknown answers
+  const cat = CATS.find(c => c.prompt === a.st.cat);
+  const rare = cat.list.find(e => e.share < 0.8), common = cat.list[0];
+  a.send({ t: "ans", text: rare.name.toLowerCase() });
+  await until(() => a.res.length, 2000, "result");
+  assert(a.res[0].pull >= 4 && !a.res[0].taken); pass("rare answer pulls hard: +" + a.res[0].pull + " (" + a.res[0].tier + ")");
+  await sleep(300);
+  b.send({ t: "ans", text: rare.name });
+  await until(() => b.res.length, 2000, "taken result");
+  assert(b.res[0].taken && b.res[0].pull === 0); pass("same answer from the other team is 'taken'");
+  const before = a.st.s;
+  await sleep(300);
+  a.send({ t: "ans", text: "zzzxqv not a real answer" });
+  await until(() => a.res.length > 1, 2000, "nomatch");
+  assert(a.res[1].nomatch); pass("unknown answers are rejected");
+  await sleep(300);
+  a.send({ t: "ans", text: common.name });
+  await until(() => a.res.length > 2 && a.res[2].pull === 1, 2000, "common");
+  pass("common answer pulls +1");
+  await until(() => a.st.cl.some(c => c[0] === rare.name), 2000, "claim in state");
+  const myTeam = a.st.pl.find(p => p.id === a.st.you).tm;
+  assert(myTeam === "L" ? a.st.s > 0 || a.st.pl.some(p => p.bot) : a.st.s < 0 || a.st.pl.some(p => p.bot)); pass("rope state updates for everyone (rope=" + a.st.s + ")");
+
+  // 4. match ends after the prompts, stats get recorded
+  await until(() => a.st.ph === "over", 40000, "match end");
+  pass("match finishes (" + a.st.np + " prompts)");
+  await sleep(200);
+
+  // 5. private room: create, join by code, host-only controls, bots, start
+  const h = client("Host"), g = client("Guest"); await h.ready; await g.ready;
+  h.send({ t: "create" }); await until(() => h.st, 2000, "create");
+  const code = h.st.code; assert(/^[A-Z2-9]{4}$/.test(code)); pass("private room code " + code);
+  g.send({ t: "join", code: "ZZZZ" }); await until(() => g.errs.length, 2000, "bad join"); pass("bad code gives an error");
+  g.send({ t: "join", code }); await until(() => g.st && g.st.pl.length === 2, 2000, "guest joined");
+  g.send({ t: "start" }); await sleep(300); assert.strictEqual(h.st.ph, "lobby"); pass("only the host can start");
+  h.send({ t: "bot", add: true, tm: "L" }); await until(() => h.st.pl.length === 3, 2000, "bot"); pass("host can add a bot");
+  h.send({ t: "start" }); await until(() => g.st.ph === "play", 2000, "start"); pass("host starts the match for everyone");
+  h.ws.close(); await until(() => g.st.host === g.st.you, 2000, "host migrates"); pass("host leaves, guest becomes host");
+  g.ws.close();
+
+  // 6. solo player gets a bot opponent in quick match
+  const s = client("Solo"); await s.ready; s.send({ t: "quick" });
+  await until(() => s.st && s.st.ph === "play" && s.st.pl.some(p => p.bot), 5000, "solo bot");
+  pass("lone player gets a bot opponent and a match"); s.ws.close(); a.ws.close(); b.ws.close();
+
+  // 7. abuse: oversized + garbage messages don't crash the server
+  const x = client("X"); await x.ready; x.ws.send("not json"); x.ws.send(JSON.stringify({ t: "ans", text: 5 })); x.ws.send(JSON.stringify([1])); await sleep(200);
+  assert(srv.exitCode === null); pass("garbage input doesn't crash the server"); x.ws.close();
+
+  // 8. statistics persisted
+  srv.kill("SIGTERM"); await sleep(500);
+  const stats = JSON.parse(fs.readFileSync(path.join(DATA, "stats.json"), "utf8")), un = JSON.parse(fs.readFileSync(path.join(DATA, "unmatched.json"), "utf8"));
+  assert(stats[cat.prompt] && stats[cat.prompt].players >= 1 && stats[cat.prompt].hits[rare.name] >= 1); pass("rarity stats saved for real answers");
+  assert(JSON.stringify(un).includes("zzzxqv")); pass("unmatched answers are logged for expanding the lists");
+  console.log("\nAll " + ok + " checks passed."); process.exit(0);
+})().catch(e => { console.error("\nFAILED:", e.message); srv.kill(); process.exit(1); });

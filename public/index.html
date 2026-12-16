@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rare Rope: Tug of War Trivia</title>
+<meta name="description" content="Real-time team tug of war trivia. Type answers fast: the rarer the answer, the harder you pull.">
+<style>
+:root{--bg:#f6f4ef;--ink:#1d1b16;--mut:#6b675c;--card:#fff;--line:#e3dfd3;--a:#0f9d8a;--b:#e8603c}
+@media(prefers-color-scheme:dark){:root{--bg:#14130f;--ink:#f1eee4;--mut:#a29d8d;--card:#1e1c16;--line:#34312a;--a:#2fd0b8;--b:#ff7f5a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input{font:inherit;color:inherit}
+.wrap{max-width:720px;margin:0 auto;padding:16px 14px 40px}
+.hide{display:none!important}
+.top{display:flex;align-items:baseline;justify-content:space-between;margin:4px 2px 10px;gap:10px}
+.top h1{font-size:26px;margin:0;letter-spacing:-.5px}.top h1 span{color:var(--b)}
+.top .rl{color:var(--mut);font-weight:600;font-size:13px;text-align:right}
+.arena{position:relative;height:150px;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.zone{position:absolute;top:0;bottom:0;width:8%}
+.zone.l{left:0;background:color-mix(in srgb,var(--a) 22%,transparent)}
+.zone.r{right:0;background:color-mix(in srgb,var(--b) 22%,transparent)}
+.mid{position:absolute;left:50%;top:34px;bottom:14px;border-left:2px dashed var(--line)}
+.rope{position:absolute;left:3%;right:3%;top:88px;height:12px;border-radius:6px;background:repeating-linear-gradient(115deg,#b8914f 0 7px,#8f6b32 7px 14px);box-shadow:0 2px 0 rgba(0,0,0,.25)}
+.knot{position:absolute;top:71px;left:50%;width:22px;height:32px;margin-left:-11px;transition:left .6s cubic-bezier(.3,1.3,.5,1)}
+.knot .pole{position:absolute;left:10px;top:0;width:2px;height:22px;background:var(--ink)}
+.knot .flag{position:absolute;left:12px;top:0;width:18px;height:12px;background:#d9382c;clip-path:polygon(0 0,100% 50%,0 100%)}
+.knot .ball{position:absolute;left:2px;bottom:0;width:18px;height:18px;border-radius:50%;background:#d9382c;border:3px solid var(--card);box-shadow:0 0 0 1px #d9382c}
+.pl{position:absolute;top:8px;width:96px;margin-left:-48px;text-align:center;transition:left .6s cubic-bezier(.3,1.3,.5,1)}
+.pl .nm{font-size:12px;font-weight:700;color:var(--mut);white-space:nowrap}
+.pl .hd{width:38px;height:38px;border-radius:50%;margin:3px auto 0;display:grid;place-items:center;color:#fff;font-weight:800}
+.pl.l .hd{background:var(--a)}.pl.r .hd{background:var(--b)}
+.pl .arm{position:absolute;left:50%;top:44px;width:2px;height:34px;background:var(--ink);opacity:.55}
+.fl{position:absolute;top:60px;font-weight:900;font-size:22px;animation:fl 1s ease-out forwards;pointer-events:none}
+@keyframes fl{from{transform:translate(-50%,0);opacity:1}to{transform:translate(-50%,-40px);opacity:0}}
+.lead{text-align:center;color:var(--mut);font-size:14px;margin:8px 0 14px;min-height:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px}
+.card h2{margin:0 0 4px;font-size:20px}
+.sub{color:var(--mut);font-size:14px;margin:0 0 12px}
+.lbl{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:14px 0 6px}
+.btn{display:block;width:100%;margin-top:12px;padding:13px;border:0;border-radius:14px;background:var(--b);color:#fff;font-weight:800;font-size:17px;cursor:pointer}
+.btn.alt{background:var(--ink);color:var(--bg)}
+.btn.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--line);font-weight:700}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn.sm{display:inline-block;width:auto;padding:8px 14px;font-size:14px;margin:6px 6px 0 0;border-radius:10px}
+.in{width:100%;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);font-size:17px}
+.in:focus,.row input:focus{outline:2px solid var(--ink);outline-offset:1px}
+.two{display:flex;gap:8px}.two .in{flex:1;min-width:0;text-transform:uppercase;letter-spacing:.15em;text-align:center}
+.two .btn{width:auto;margin:0;padding:0 22px}
+.tiers{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:6px}
+.tiers div{border-radius:10px;padding:8px 4px;text-align:center;color:#fff;font-size:12px;line-height:1.25}
+.tiers b{display:block;font-size:18px}
+.note{font-size:12px;color:var(--mut);margin:10px 0 0}
+.err{color:#d9382c;font-size:14px;margin-top:8px;min-height:20px}
+.code{font-size:44px;font-weight:900;letter-spacing:.18em;text-align:center;margin:2px 0 0}
+.teams{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.team{border:1.5px solid var(--line);border-radius:14px;padding:10px;min-height:92px}
+.team.L{border-top:5px solid var(--a)}.team.R{border-top:5px solid var(--b)}
+.team h3{margin:0 0 6px;font-size:14px}
+.team .p{font-size:15px;padding:2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.team .you{font-weight:800}
+.pr{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;font-weight:700;color:var(--mut)}
+.cat{font-size:28px;font-weight:800;letter-spacing:-.5px;margin:2px 0 8px;line-height:1.15}
+.cat.flash{animation:fa .7s}
+@keyframes fa{from{transform:scale(.94);opacity:.2}to{transform:none;opacity:1}}
+.tb{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:6px 0 10px}
+.tb i{display:block;height:100%;width:100%;background:var(--a)}.tb.low i{background:#d9382c}
+.row{display:flex;gap:8px}
+.row input{flex:1;min-width:0;padding:13px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);font-size:18px}
+.row button{padding:0 20px;border-radius:12px;border:0;background:var(--ink);color:var(--bg);font-weight:800;cursor:pointer}
+.fb{min-height:24px;margin-top:8px;font-size:15px;font-weight:700}
+.shake{animation:sh .3s}
+@keyframes sh{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chip{padding:3px 10px;border-radius:99px;font-size:13px;font-weight:700;color:#fff}
+.chip.L{background:var(--a)}.chip.R{background:var(--b)}
+.cols{display:grid;grid-template-columns:1.3fr 1fr;gap:12px}
+@media(max-width:560px){.cols{grid-template-columns:1fr}}
+.feed div,.lb div{font-size:14px;padding:3px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
+.feed .L{border-left:4px solid var(--a);padding-left:8px}.feed .R{border-left:4px solid var(--b);padding-left:8px}
+.feed .dead{opacity:.5;text-decoration:line-through}
+.end{text-align:center}.end .big{font-size:32px;font-weight:900;letter-spacing:-.5px;margin:4px 0}.end .lb{text-align:left;margin-top:12px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header class="top"><h1>Rare <span>Rope</span></h1><div class="rl" id="status">Live tug of war trivia</div></header>
+<section class="arena" aria-label="Rope arena">
+  <div class="zone l"></div><div class="zone r"></div><div class="mid"></div><div class="rope"></div>
+  <div class="pl l" id="avL"><div class="nm">Teal</div><div class="hd" id="cnL">0</div><div class="arm"></div></div>
+  <div class="pl r" id="avR"><div class="nm">Coral</div><div class="hd" id="cnR">0</div><div class="arm"></div></div>
+  <div class="knot" id="knot"><div class="pole"></div><div class="flag"></div><div class="ball"></div></div>
+</section>
+<div class="lead" id="lead" aria-live="polite"></div>
+
+<section class="card" id="home">
+  <h2>Live team tug of war</h2>
+  <p class="sub">Everyone types answers at the same time. Every accepted answer pulls the rope right away: rarer answers pull harder. The first person to claim an answer owns it, so repeats pull nothing.</p>
+  <div class="tiers" id="tierLegend"></div>
+  <div class="lbl">Your name</div>
+  <input class="in" id="myName" maxlength="12" placeholder="Name" autocomplete="off">
+  <button class="btn" id="quickBtn">Quick match</button>
+  <button class="btn alt" id="createBtn">Create a private room</button>
+  <div class="lbl">Or join a friend</div>
+  <div class="two"><input class="in" id="codeIn" maxlength="4" placeholder="CODE" autocomplete="off"><button class="btn" id="joinBtn">Join</button></div>
+  <div class="err" id="homeErr" aria-live="polite"></div>
+</section>
+
+<section class="card hide" id="wait"><h2 id="waitTitle">Connecting…</h2><p class="sub" id="waitSub"></p><button class="btn ghost" id="waitBack">Back</button></section>
+
+<section class="card hide" id="lobby">
+  <div id="privHead"><div class="sub" style="text-align:center;margin:0">Room code. Friends type this to join.</div><div class="code" id="roomCode">----</div></div>
+  <div id="pubHead" class="hide"><h2 style="text-align:center">Finding players…</h2><div class="sub" style="text-align:center" id="pubSub"></div></div>
+  <div class="teams"><div class="team L"><h3>Team Teal</h3><div id="rsL"></div></div><div class="team R"><h3>Team Coral</h3><div id="rsR"></div></div></div>
+  <button class="btn ghost sm" id="swapBtn">Switch my team</button>
+  <div id="hostCtl">
+    <div class="lbl">Bots (host)</div>
+    <button class="btn ghost sm" id="addBotL">+ Bot on Teal</button><button class="btn ghost sm" id="addBotR">+ Bot on Coral</button><button class="btn ghost sm" id="delBot">Remove a bot</button>
+    <div class="lbl">Bot level</div>
+    <button class="btn ghost sm" data-lv="easy">Easy</button><button class="btn ghost sm" data-lv="normal">Normal</button><button class="btn ghost sm" data-lv="hard">Hard</button>
+    <button class="btn" id="startBtn">Start the match</button>
+    <div class="err" id="lobbyErr" style="color:var(--mut)"></div>
+  </div>
+  <div id="guestMsg" class="sub hide" style="text-align:center;margin-top:12px">Waiting for the host to start…</div>
+  <button class="btn ghost" id="leaveBtn">Leave</button>
+</section>
+
+<section class="card hide" id="play">
+  <div class="pr"><span id="roundLbl"></span><span id="secsLbl"></span></div>
+  <div class="cat" id="catName"></div>
+  <div class="tb" id="tb"><i id="bar"></i></div>
+  <form class="row" id="form" autocomplete="off"><input id="inp" name="rr-answer" type="text" placeholder="Type answers fast, press Enter" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="60" aria-label="Your answer"><button type="submit">Pull</button></form>
+  <div class="fb" id="fb" aria-live="polite"></div>
+  <div class="lbl">Already claimed this round</div><div class="chips" id="claimed"></div>
+  <div class="cols"><div><div class="lbl">Live pulls</div><div class="feed" id="feed"></div></div><div><div class="lbl">Top pullers</div><div class="lb" id="lb"></div></div></div>
+</section>
+
+<section class="card hide end" id="over">
+  <div class="big" id="endTitle"></div><div class="sub" id="endSub"></div><div class="lb" id="endLb"></div>
+  <button class="btn" id="againBtn">Play again</button>
+  <button class="btn ghost" id="leaveBtn2">Leave</button>
+</section>
+</main>
+
+<script>
+const TIERS=[["Common",1,"#7d7868","10%+"],["Uncommon",2,"#2f7fd0","3%+"],["Rare",4,"#8a55dc","0.8%+"],["Epic",6,"#d9701a","0.25%+"],["Legendary",9,"#b98a0c","under .25%"]];
+const TC=Object.fromEntries(TIERS.map(t=>[t[0],t[2]]));
+const TEAM={L:"Teal",R:"Coral"};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+$("tierLegend").innerHTML=TIERS.map(t=>`<div style="background:${t[2]}"><b>+${t[1]}</b>${t[0]}<br>${t[3]}</div>`).join("");
+try{const n=localStorage.getItem("rr-name");if(n)$("myName").value=n}catch(e){}
+
+let ws=null,st=null,recvAt=0,lastPi=-1,seenEv=null,wantLeave=false,toastT=null,waiting=false;
+
+function send(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
+function connect(then){
+  if(ws&&ws.readyState===1){then();return}
+  const nm=($("myName").value.trim()||"").slice(0,12);
+  try{localStorage.setItem("rr-name",nm)}catch(e){}
+  $("homeErr").textContent="";st=null;wantLeave=false;
+  ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host);
+  ws.onopen=()=>{send({t:"hello",nm});then()};
+  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}handle(m)};
+  ws.onclose=()=>{const had=st;waiting=false;ws=null;st=null;if(!wantLeave){$("homeErr").textContent=had?"Connection lost. Please try again.":"Couldn't reach the server.";}render()};
+}
+function handle(m){
+  if(m.t==="state"){
+    if(seenEv===null){seenEv=new Set(m.fd.map(f=>f[0]))}
+    waiting=false;st=m;recvAt=Date.now();render();
+  }else if(m.t==="res"){
+    if(m.nomatch){toast("Not on the list. Try another!","bad");shake()}
+    else if(m.taken)toast(m.name+" was already taken","bad");
+    else toast(m.name+": "+m.tier+" +"+m.pull+"!",null,TC[m.tier]);
+  }else if(m.t==="err"){waiting=false;$("homeErr").textContent=m.msg;st=null;render()}
+  else if(m.t==="left"){waiting=false;st=null;seenEv=null;if(m.why)$("homeErr").textContent=m.why;render()}
+}
+function leave(){wantLeave=true;waiting=false;send({t:"leave"});st=null;seenEv=null;lastPi=-1;render()}
+$("quickBtn").onclick=()=>{wait("Finding a match…");connect(()=>send({t:"quick"}))};
+$("createBtn").onclick=()=>{wait("Creating room…");connect(()=>send({t:"create"}))};
+$("joinBtn").onclick=join;$("codeIn").addEventListener("keydown",e=>{if(e.key==="Enter")join()});
+function join(){const c=$("codeIn").value.trim().toUpperCase();if(c.length!==4){$("homeErr").textContent="Enter the 4-letter room code.";return}wait("Joining "+c+"…");connect(()=>send({t:"join",code:c}))}
+function wait(t){waiting=true;$("homeErr").textContent="";$("waitTitle").textContent=t;$("waitSub").textContent="";show("wait")}
+$("waitBack").onclick=leave;$("leaveBtn").onclick=leave;$("leaveBtn2").onclick=leave;
+$("swapBtn").onclick=()=>{const me=mine();if(me)send({t:"team",tm:me.tm==="L"?"R":"L"})};
+$("addBotL").onclick=()=>send({t:"bot",add:true,tm:"L"});$("addBotR").onclick=()=>send({t:"bot",add:true,tm:"R"});$("delBot").onclick=()=>send({t:"bot",add:false});
+document.querySelectorAll("[data-lv]").forEach(b=>b.onclick=()=>send({t:"lvl",lv:b.dataset.lv}));
+$("startBtn").onclick=()=>send({t:"start"});
+$("againBtn").onclick=()=>{if(st&&st.pub){seenEv=null;lastPi=-1;st=null;wait("Finding a match…");send({t:"quick"})}else send({t:"again"})};
+$("form").addEventListener("submit",ev=>{ev.preventDefault();const v=$("inp").value.trim();$("inp").value="";if(!v||!st||st.ph!=="play")return;send({t:"ans",text:v})});
+
+function toast(txt,kind,color){const f=$("fb");f.textContent=txt;f.style.color=color||(kind==="bad"?"#d9382c":"var(--ink)");clearTimeout(toastT);toastT=setTimeout(()=>{f.textContent=""},2500)}
+function shake(){const f=$("form");f.classList.remove("shake");void f.offsetWidth;f.classList.add("shake")}
+function show(id){["home","wait","lobby","play","over"].forEach(x=>$(x).classList.toggle("hide",x!==id))}
+function mine(){return st&&st.pl.find(p=>p.id===st.you)}
+function setArena(s,lim,cL,cR){
+  const x=50-(s/lim)*46;$("knot").style.left=x+"%";
+  $("avL").style.left=Math.max(12,Math.min(88,x-16))+"%";$("avR").style.left=Math.max(12,Math.min(88,x+16))+"%";
+  $("cnL").textContent=cL;$("cnR").textContent=cR;
+  $("lead").textContent=!st?"Rare answers pull harder. Drag the flag into your end zone!":s===0?"Dead even. First to "+lim+" wins.":"Team "+TEAM[s>0?"L":"R"]+" leads by "+Math.abs(s)+" (first to "+lim+" wins)";
+}
+function floatPull(tm,p,s,lim){const d=document.createElement("div");d.className="fl";d.textContent="+"+p;d.style.left=(50-(s/lim)*46)+"%";d.style.color=tm==="L"?"var(--a)":"var(--b)";document.querySelector(".arena").appendChild(d);setTimeout(()=>d.remove(),1000)}
+const teamList=(pl,t,you)=>pl.filter(p=>p.tm===t).map(p=>`<div class="p${p.id===you?" you":""}">${esc(p.nm)}${p.bot?" (bot)":""}${p.id===you?" (you)":""}</div>`).join("")||'<div class="p" style="color:var(--mut)">empty</div>';
+const lb=(el,pl)=>{const rows=[...pl].filter(p=>p.sc>0).sort((a,b)=>b.sc-a.sc).slice(0,5);el.innerHTML=rows.length?rows.map(p=>`<div><span>${esc(p.nm)}</span><b>${p.sc}</b></div>`).join(""):'<div style="color:var(--mut)">No pulls yet</div>'};
+
+function render(){
+  if(!st){
+    setArena(0,40,0,0);$("status").textContent="Live tug of war trivia";
+    if(!waiting)show("home");
+    return;
+  }
+  const me=mine(),cL=st.pl.filter(p=>p.tm==="L").length,cR=st.pl.filter(p=>p.tm==="R").length;
+  setArena(st.s,st.lim,cL,cR);
+  $("status").textContent=st.pub?"Quick match":"Room "+st.code;
+  if(st.ph==="lobby"){
+    show("lobby");const host=!st.pub&&st.host===st.you;
+    $("privHead").classList.toggle("hide",st.pub);$("pubHead").classList.toggle("hide",!st.pub);$("roomCode").textContent=st.code;
+    $("rsL").innerHTML=teamList(st.pl,"L",st.you);$("rsR").innerHTML=teamList(st.pl,"R",st.you);
+    $("hostCtl").classList.toggle("hide",!host);$("guestMsg").classList.toggle("hide",host||st.pub);$("swapBtn").classList.remove("hide");
+    document.querySelectorAll("[data-lv]").forEach(b=>b.style.outline=b.dataset.lv===st.lv?"2px solid var(--ink)":"none");
+    $("startBtn").disabled=!(cL>0&&cR>0);$("lobbyErr").textContent=(cL>0&&cR>0)?"":"Each team needs a player. Add a bot or wait for a friend.";
+    return;
+  }
+  if(st.ph==="play"){
+    show("play");$("catName").textContent=st.cat;
+    $("roundLbl").textContent="Prompt "+(st.pi+1)+" / "+st.np+(me?"  ·  You: Team "+TEAM[me.tm]:"");
+    if(st.pi!==lastPi){lastPi=st.pi;$("catName").classList.remove("flash");void $("catName").offsetWidth;$("catName").classList.add("flash");$("inp").focus()}
+    $("claimed").innerHTML=st.cl.map(c=>`<span class="chip ${c[1]}">${esc(c[0])} +${+c[2]}</span>`).join("")||'<span style="color:var(--mut);font-size:13px">Nothing yet. Be first!</span>';
+    $("feed").innerHTML=st.fd.map(f=>`<div class="${f[4]}${f[3]?"":" dead"}"><span>${esc(f[1])}: ${esc(f[2])}</span><b>${f[3]?"+"+f[3]:"taken"}</b></div>`).join("")||'<div style="color:var(--mut)">Waiting for the first pull…</div>';
+    lb($("lb"),st.pl);
+    for(const f of st.fd){if(!seenEv.has(f[0])){seenEv.add(f[0]);if(f[3]>0)floatPull(f[4],f[3],st.s,st.lim)}}
+    return;
+  }
+  show("over");
+  const w=st.s>0?"L":st.s<0?"R":null;
+  $("endTitle").textContent=!w?"Dead heat!":(me&&me.tm===w)?"Your team wins!":"Team "+TEAM[w]+" wins";
+  $("endSub").textContent=!w?"Nobody could budge the rope.":Math.abs(st.s)>=st.lim?"They dragged the flag across the line.":"Ahead on the rope after "+st.np+" prompts.";
+  lb($("endLb"),st.pl);
+  $("againBtn").classList.toggle("hide",!st.pub&&st.host!==st.you);
+}
+setInterval(()=>{
+  if(!st)return;const el=Date.now()-recvAt;
+  if(st.ph==="play"){const left=Math.max(0,st.tl-el);$("bar").style.width=(left/st.pms*100)+"%";$("tb").classList.toggle("low",left<6000);$("secsLbl").textContent=Math.ceil(left/1000)+"s left"}
+  if(st.ph==="lobby"&&st.pub){
+    const humans=st.pl.filter(p=>!p.bot).length;
+    $("pubSub").textContent=st.cd!=null?"Match starts in "+Math.ceil(Math.max(0,st.cd-el)/1000)+"s":humans<2?"Waiting for more players. A bot will join if nobody shows up.":"Starting soon…";
+  }
+},200);
+render();
+</script>
+</body>
+</html>

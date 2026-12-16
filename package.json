@@ -1,0 +1,10 @@
+{
+  "name": "rare-rope",
+  "version": "0.1.0",
+  "description": "Real-time team tug-of-war trivia where rarer answers pull harder",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "RR_FAST=1 node test.js",
+    "check": "node check.js" },
+  "dependencies": { "ws": "^8.18.0" },
+  "engines": { "node": ">=18" }
+}
