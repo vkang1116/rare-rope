@@ -1,5 +1,5 @@
 "use strict";
-/* Rare Rope server: rooms, quick match, bots, and live rarity statistics.
+/* Rare Rope server: rooms, quick match, bots, daily challenge and live rarity statistics.
    The server is the referee: clients only send typed text; the server decides
    what matches, who claimed it first, how hard it pulls, and where the rope is. */
 const http = require("http");
@@ -7,41 +7,45 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
-const { CATS, tierOf, match, norm } = require("./data");
+const { CATS, TIERS, tierOf, match, norm } = require("./data");
 
 const PORT = +process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const FAST = !!process.env.RR_FAST; // shortens every timer, used by test.js
-const LIM = 40, N_PROMPTS = 6, MAX_PLAYERS = 12, K = 40;
+/* Tuning without editing code: set RR_LIM on the host (rope steps to win). Pulls: RR_PULLS in data.js. */
+const LIM = Math.max(5, Math.min(200, Math.round(+process.env.RR_LIM) || 40));
+const N_PROMPTS = 6, MAX_PLAYERS = 12, K = 40;
 const PROMPT_MS = FAST ? 3000 : 30000;
 const T = {
   countdown: FAST ? 700 : 10000,   // public lobby: time from 2nd player to start
   alone: FAST ? 600 : 8000,        // lone player waits this long, then a bot joins
   aloneCountdown: FAST ? 300 : 3000,
   overStay: FAST ? 600 : 60000,    // how long a finished public room stays open
+  reconnect: FAST ? 1000 : 30000,  // a player who drops mid-match keeps their seat this long
 };
 const BOT_NAMES = ["Bubbles", "Krill", "Finn", "Marlin", "Nemo", "Squid", "Pearl", "Coral Bot", "Kelp", "Barnacle"];
 const clamp = v => Math.max(-LIM, Math.min(LIM, v));
 const now = () => Date.now();
+const today = () => new Date().toISOString().slice(0, 10); // daily challenge day, in UTC
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 /* ---------- live rarity statistics (persisted) ---------- */
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const STATS_FILE = path.join(DATA_DIR, "stats.json");
 const UNMATCHED_FILE = path.join(DATA_DIR, "unmatched.json");
+const DAILY_FILE = path.join(DATA_DIR, "daily.json");
 function readJson(f, d) { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { return d; } }
 /* Keyed by prompt text and answer name (not list position), so you can freely
    reorder, add or remove categories and answers without corrupting saved stats. */
 let stats = readJson(STATS_FILE, {});        // { "Name a fruit": { players, hits: { "Apple": n } } }
 let unmatched = readJson(UNMATCHED_FILE, {}); // { "Name a fruit": { "text": count } }
+let daily = readJson(DAILY_FILE, {});         // { "2026-12-16": [ { nm, sc } ] } best score per name
 let dirty = false;
+function writeJson(f, obj) { fs.writeFileSync(f + ".tmp", JSON.stringify(obj)); fs.renameSync(f + ".tmp", f); }
 function saveAll() {
   if (!dirty) return;
   try {
-    fs.writeFileSync(STATS_FILE + ".tmp", JSON.stringify(stats));
-    fs.renameSync(STATS_FILE + ".tmp", STATS_FILE);
-    fs.writeFileSync(UNMATCHED_FILE + ".tmp", JSON.stringify(unmatched));
-    fs.renameSync(UNMATCHED_FILE + ".tmp", UNMATCHED_FILE);
+    writeJson(STATS_FILE, stats); writeJson(UNMATCHED_FILE, unmatched); writeJson(DAILY_FILE, daily);
     dirty = false;
   } catch (e) { log("save failed", e.message); }
 }
@@ -63,6 +67,33 @@ function logUnmatched(ci, raw) {
   dirty = true;
 }
 
+/* ---------- balance report: where the points come from in real matches ----------
+   Humans only, quick match and private rooms (not the daily). Read it at /api/balance
+   after a playtest to decide whether to change RR_PULLS or RR_LIM. Resets on restart. */
+const balance = { since: new Date().toISOString(), matches: 0, ropeWins: 0, tiers: {}, taken: 0 };
+TIERS.forEach(t => (balance.tiers[t.name] = { answers: 0, points: 0 }));
+
+/* ---------- daily challenge: same categories for everyone on a given UTC day ---------- */
+function dailyPrompts(day) {
+  const h = crypto.createHash("sha256").update("rare-rope-daily:" + day).digest();
+  let seed = h.readUInt32LE(0);
+  const rnd = () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const idx = [...CATS.keys()];
+  for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
+  return idx.slice(0, N_PROMPTS);
+}
+function dailyTop(day, n = 10) { return (daily[day] || []).slice(0, n); }
+function recordDaily(day, nm, sc) {
+  const list = (daily[day] = daily[day] || []);
+  const key = nm.toLowerCase(), old = list.find(e => e.nm.toLowerCase() === key);
+  if (old) { if (sc > old.sc) old.sc = sc; } else list.push({ nm, sc });
+  list.sort((a, b) => b.sc - a.sc);
+  if (list.length > 500) list.length = 500;
+  for (const d of Object.keys(daily)) if (d < day && Object.keys(daily).length > 3) delete daily[d]; // keep a few days
+  dirty = true;
+  return 1 + list.findIndex(e => e.nm.toLowerCase() === key);
+}
+
 /* ---------- rooms ---------- */
 const rooms = new Map();
 const ID = () => crypto.randomBytes(4).toString("hex");
@@ -75,17 +106,18 @@ function genCode() {
 }
 
 class Room {
-  constructor(code, isPublic) {
-    this.code = code; this.pub = isPublic; this.ph = "lobby";
+  constructor(code, isPublic, isDaily) {
+    this.code = code; this.pub = isPublic; this.daily = !!isDaily; this.day = null; this.ph = "lobby";
     this.players = new Map(); this.hostId = null;
-    this.s = 0; this.o = []; this.pi = 0; this.cl = []; this.fd = []; this.evId = 0;
+    this.s = 0; this.o = []; this.pi = 0; this.cl = []; this.fd = []; this.evId = 0; this.tally = {};
     this.endAt = 0; this.lv = "normal"; this.countdownAt = 0; this.aloneAt = 0; this.overAt = 0;
-    this.lastSend = 0; this.changed = true;
+    this.lastSend = 0; this.changed = true; this.result = null;
   }
   humans() { return [...this.players.values()].filter(p => !p.bot); }
   count(tm) { return [...this.players.values()].filter(p => p.tm === tm).length; }
   add(ws, nm) {
-    const p = { id: ID(), ws, nm, tm: this.count("L") <= this.count("R") ? "L" : "R", sc: 0, bot: false, lastAt: 0, subs: new Set() };
+    const p = { id: ID(), key: crypto.randomBytes(12).toString("hex"), ws, nm, tm: this.count("L") <= this.count("R") ? "L" : "R",
+      sc: 0, bot: false, lastAt: 0, goneAt: 0, subs: new Set() };
     this.players.set(p.id, p);
     if (!this.hostId || !this.players.has(this.hostId)) this.hostId = p.id;
     ws.pid = p.id; ws.room = this; this.changed = true;
@@ -95,26 +127,30 @@ class Room {
     if (this.players.size >= MAX_PLAYERS) return;
     const used = [...this.players.values()].map(p => p.nm);
     const nm = BOT_NAMES.find(n => !used.includes(n)) || "Bot" + ID().slice(0, 2);
-    const p = { id: "b" + ID(), ws: null, nm, tm, sc: 0, bot: true, next: 0, lastAt: 0, subs: new Set() };
+    const p = { id: "b" + ID(), ws: null, nm, tm, sc: 0, bot: true, next: 0, lastAt: 0, goneAt: 0, subs: new Set() };
     this.players.set(p.id, p); this.changed = true;
   }
   remove(id) {
     const p = this.players.get(id); if (!p) return;
     this.players.delete(id); this.changed = true;
-    if (this.hostId === id) { const h = this.humans()[0]; this.hostId = h ? h.id : null; }
+    if (this.hostId === id) { const h = this.humans().find(x => !x.goneAt) || this.humans()[0]; this.hostId = h ? h.id : null; }
     if (!this.humans().length) { rooms.delete(this.code); return; }
     if (this.ph === "lobby" && this.humans().length < 2) this.countdownAt = 0;
   }
   start() {
     if (this.ph !== "lobby") return false;
-    if (this.pub) { // fairness: even out the teams with bots
-      while (this.players.size < MAX_PLAYERS && this.count("L") !== this.count("R"))
-        this.addBot(this.count("L") < this.count("R") ? "L" : "R");
+    if (this.daily) {
+      this.day = today(); this.o = dailyPrompts(this.day);
+    } else {
+      if (this.pub) { // fairness: even out the teams with bots
+        while (this.players.size < MAX_PLAYERS && this.count("L") !== this.count("R"))
+          this.addBot(this.count("L") < this.count("R") ? "L" : "R");
+      }
+      if (!this.count("L")) this.addBot("L");
+      if (!this.count("R")) this.addBot("R");
+      this.o = [...CATS.keys()].sort(() => Math.random() - 0.5).slice(0, N_PROMPTS);
     }
-    if (!this.count("L")) this.addBot("L");
-    if (!this.count("R")) this.addBot("R");
-    this.o = [...CATS.keys()].sort(() => Math.random() - 0.5).slice(0, N_PROMPTS);
-    this.ph = "play"; this.s = 0; this.pi = 0; this.cl = []; this.fd = [];
+    this.ph = "play"; this.s = 0; this.pi = 0; this.cl = []; this.fd = []; this.tally = {}; this.result = null;
     for (const p of this.players.values()) { p.sc = 0; p.subs.clear(); p.next = now() + 2500 + Math.random() * 2500; }
     this.endAt = now() + PROMPT_MS; this.countdownAt = 0; this.aloneAt = 0; this.changed = true;
     return true;
@@ -131,18 +167,36 @@ class Room {
       p.subs.clear();
     }
   }
+  gameOver() { // runs once when a match ends, however it ends
+    this.ph = "over"; this.overAt = now(); this.changed = true;
+    if (this.daily) {
+      const me = this.humans()[0];
+      if (me) this.result = { rank: me.sc > 0 ? recordDaily(this.day, me.nm, me.sc) : 0, score: me.sc };
+      log("daily", this.day, me ? me.nm : "?", "scored", me ? me.sc : 0);
+      return;
+    }
+    const humans = this.humans().length, bots = this.players.size - humans;
+    const win = this.s > 0 ? "Teal" : this.s < 0 ? "Coral" : "tie";
+    balance.matches++; if (Math.abs(this.s) >= LIM) balance.ropeWins++;
+    for (const [t, v] of Object.entries(this.tally)) {
+      if (t === "taken") { balance.taken += v; continue; }
+      balance.tiers[t].answers += v.n; balance.tiers[t].points += v.pts;
+    }
+    const tiers = Object.entries(this.tally).filter(([t]) => t !== "taken").map(([t, v]) => `${t} ${v.n}x=${v.pts}`).join(", ");
+    log(`match ${this.code} (${this.pub ? "quick" : "private"}) ${humans} humans ${bots} bots: ${win} wins, rope ${this.s}/${LIM}, after ${this.pi + 1} prompts | human pulls: ${tiers || "none"} | taken ${this.tally.taken || 0}`);
+  }
   finish() {
     if (this.ph !== "play") return;
-    this.commitPrompt(); this.ph = "over"; this.overAt = now(); this.changed = true;
+    this.commitPrompt(); this.gameOver();
   }
   nextPrompt() {
     this.commitPrompt(); this.pi++;
-    if (this.pi >= N_PROMPTS) { this.ph = "over"; this.overAt = now(); }
+    if (this.pi >= N_PROMPTS) { this.pi = N_PROMPTS - 1; this.gameOver(); }
     else { this.cl = []; this.endAt = now() + PROMPT_MS; }
     this.changed = true;
   }
   reset() { // back to the lobby
-    this.ph = "lobby"; this.s = 0; this.o = []; this.pi = 0; this.cl = []; this.fd = [];
+    this.ph = "lobby"; this.s = 0; this.o = []; this.pi = 0; this.cl = []; this.fd = []; this.result = null;
     for (const [id, p] of this.players) if (p.bot && !this.pub) continue; else if (p.bot) this.players.delete(id);
     for (const p of this.players.values()) p.sc = 0;
     this.changed = true;
@@ -156,13 +210,15 @@ class Room {
     if (!taken) {
       pull = tier.pull;
       this.cl.push({ e: ei, n: entry.name, tm: p.tm, p: pull });
-      this.s = clamp(this.s + (p.tm === "L" ? pull : -pull));
+      // the daily has no opponent, so the "rope" is just a running score with no end line
+      this.s = this.daily ? this.s + pull : clamp(this.s + (p.tm === "L" ? pull : -pull));
       p.sc += pull;
+      if (!p.bot) { const t = (this.tally[tier.name] = this.tally[tier.name] || { n: 0, pts: 0 }); t.n++; t.pts += pull; }
     }
     this.fd.unshift({ id: ++this.evId, nm: p.nm, name: entry.name, p: pull, tm: p.tm });
     if (this.fd.length > 6) this.fd.length = 6;
     this.changed = true;
-    if (Math.abs(this.s) >= LIM) this.finish();
+    if (!this.daily && Math.abs(this.s) >= LIM) this.finish();
     return { taken, pull, tier: tier.name, name: entry.name };
   }
   answer(p, text) {
@@ -171,7 +227,10 @@ class Room {
     const ci = this.o[this.pi];
     const ei = match(CATS[ci], text);
     if (ei < 0) { logUnmatched(ci, text); return { nomatch: true }; }
-    if (this.cl.some(c => c.e === ei)) { p.subs.add(ei); return { taken: true, pull: 0, name: CATS[ci].list[ei].name, tier: tierOf(liveShare(ci, ei)).name }; }
+    if (this.cl.some(c => c.e === ei)) {
+      p.subs.add(ei); this.tally.taken = (this.tally.taken || 0) + 1;
+      return { taken: true, pull: 0, name: CATS[ci].list[ei].name, tier: tierOf(liveShare(ci, ei)).name };
+    }
     return this.claim(p, ei);
   }
   botStep() {
@@ -192,6 +251,8 @@ class Room {
   }
   tick() {
     const t = now();
+    for (const p of [...this.players.values()]) // dropped players who did not come back in time
+      if (p.goneAt && t - p.goneAt > T.reconnect) { this.remove(p.id); if (!rooms.has(this.code)) return; }
     if (this.ph === "lobby") {
       const h = this.humans().length;
       if (this.pub) {
@@ -205,28 +266,29 @@ class Room {
       }
     } else if (this.ph === "play") {
       if (t >= this.endAt) this.nextPrompt(); else this.botStep();
-    } else if (this.ph === "over" && this.pub && t - this.overAt > T.overStay) {
-      for (const p of this.humans()) send(p.ws, { t: "left", why: "Match over. Start a new one!" }), (p.ws.room = null);
+    } else if (this.ph === "over" && (this.pub || this.daily) && t - this.overAt > T.overStay) {
+      for (const p of this.humans()) if (p.ws) { send(p.ws, { t: "left", why: this.daily ? "" : "Match over. Start a new one!" }); p.ws.room = null; }
       rooms.delete(this.code); return;
     }
     if (this.changed || t - this.lastSend >= 1000) this.broadcast();
   }
-  snapshot(forId) {
+  snapshot(p) {
     const t = now();
     return {
-      t: "state", code: this.code, pub: this.pub, ph: this.ph, s: this.s, lim: LIM, np: N_PROMPTS, pi: this.pi,
+      t: "state", code: this.code, pub: this.pub, daily: this.daily, ph: this.ph, s: this.s, lim: LIM, np: N_PROMPTS, pi: this.pi,
       cat: this.ph === "play" ? CATS[this.o[this.pi]].prompt : null,
       tl: this.ph === "play" ? Math.max(0, this.endAt - t) : 0, pms: PROMPT_MS,
       cd: this.countdownAt ? Math.max(0, this.countdownAt - t) : null,
       cl: this.cl.map(c => [c.n, c.tm, c.p]),
       fd: this.fd.map(f => [f.id, f.nm, f.name, f.p, f.tm]),
-      pl: [...this.players.values()].map(p => ({ id: p.id, nm: p.nm, tm: p.tm, sc: p.sc, bot: p.bot })),
-      you: forId, host: this.hostId, lv: this.lv,
+      pl: [...this.players.values()].map(x => ({ id: x.id, nm: x.nm, tm: x.tm, sc: x.sc, bot: x.bot, off: !!x.goneAt })),
+      you: p.id, rk: p.key, host: this.hostId, lv: this.lv,
+      day: this.day, result: this.result, board: this.daily && this.ph === "over" ? dailyTop(this.day) : null,
     };
   }
   broadcast() {
     this.lastSend = now(); this.changed = false;
-    for (const p of this.players.values()) if (p.ws) send(p.ws, this.snapshot(p.id));
+    for (const p of this.players.values()) if (p.ws) send(p.ws, this.snapshot(p));
   }
 }
 function send(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -243,17 +305,39 @@ function leaveRoom(ws) {
   const r = ws.room; if (!r) return;
   r.remove(ws.pid); ws.room = null; ws.pid = null;
 }
+/* A dropped connection mid-match keeps the seat for T.reconnect so the player can come back. */
+function dropped(ws) {
+  const r = ws.room, p = r && r.players.get(ws.pid);
+  if (!p || p.ws !== ws) return;
+  if (r.ph !== "play") return leaveRoom(ws);
+  p.ws = null; p.goneAt = now(); r.changed = true;
+  ws.room = null; ws.pid = null;
+}
+function resume(ws, m) {
+  const r = rooms.get(String(m.code || "").toUpperCase().slice(0, 4));
+  const p = r && r.players.get(String(m.pid || ""));
+  if (!p || p.bot || typeof m.key !== "string" || m.key !== p.key)
+    return send(ws, { t: "err", msg: "That match is no longer running.", resume: true });
+  if (p.ws && p.ws !== ws) { const old = p.ws; send(old, { t: "left", why: "You opened the game somewhere else." }); old.room = null; old.pid = null; }
+  p.ws = ws; p.goneAt = 0; ws.pid = p.id; ws.room = r; ws.nm = p.nm; r.changed = true;
+  if (!r.players.has(r.hostId)) r.hostId = p.id;
+}
 function onMessage(ws, m) {
   if (m.t === "hello") { ws.nm = clean(m.nm) || "Player" + Math.floor(10 + Math.random() * 90); return; }
   if (!ws.nm) return;
   const r = ws.room, p = r && r.players.get(ws.pid);
   switch (m.t) {
+    case "resume": if (!r) resume(ws, m); break;
     case "quick": { if (r) leaveRoom(ws); if (rooms.size > 300) return; findPublic().add(ws, ws.nm); } break;
+    case "daily": {
+      if (r) leaveRoom(ws); if (rooms.size > 300) return;
+      const room = new Room(genCode(), false, true); rooms.set(room.code, room); room.add(ws, ws.nm).tm = "L"; room.start();
+    } break;
     case "create": if (!r && rooms.size < 300) { const room = new Room(genCode(), false); rooms.set(room.code, room); room.add(ws, ws.nm); } break;
     case "join": {
       if (r) break;
       const room = rooms.get(String(m.code || "").toUpperCase().slice(0, 4));
-      if (!room) return send(ws, { t: "err", msg: "No room with that code." });
+      if (!room || room.daily) return send(ws, { t: "err", msg: "No room with that code." });
       if (room.pub) return send(ws, { t: "err", msg: "That room isn't private." });
       if (room.players.size >= MAX_PLAYERS) return send(ws, { t: "err", msg: "That room is full." });
       room.add(ws, ws.nm); break;
@@ -261,9 +345,9 @@ function onMessage(ws, m) {
     case "leave": leaveRoom(ws); send(ws, { t: "left" }); break;
     case "team": if (p && r.ph === "lobby" && (m.tm === "L" || m.tm === "R")) { p.tm = m.tm; r.changed = true; } break;
     case "ans": if (p && typeof m.text === "string") { const res = r.answer(p, m.text.slice(0, 60)); if (res) send(ws, { t: "res", ...res }); } break;
-    case "start": if (p && !r.pub && r.hostId === p.id) r.start(); break;
-    case "again": if (p && !r.pub && r.hostId === p.id && r.ph === "over") r.reset(); break;
-    case "bot": if (p && !r.pub && r.hostId === p.id && r.ph === "lobby") {
+    case "start": if (p && !r.pub && !r.daily && r.hostId === p.id) r.start(); break;
+    case "again": if (p && !r.pub && !r.daily && r.hostId === p.id && r.ph === "over") r.reset(); break;
+    case "bot": if (p && !r.pub && !r.daily && r.hostId === p.id && r.ph === "lobby") {
       if (m.add && (m.tm === "L" || m.tm === "R")) r.addBot(m.tm);
       else { const b = [...r.players.values()].filter(x => x.bot).pop(); if (b) { r.players.delete(b.id); r.changed = true; } }
     } break;
@@ -272,12 +356,18 @@ function onMessage(ws, m) {
 }
 
 const INDEX = path.join(__dirname, "public", "index.html");
+function json(res, obj) { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-cache" }); res.end(JSON.stringify(obj)); }
 const server = http.createServer((req, res) => {
-  if (req.url === "/health") { res.writeHead(200); return res.end("ok"); }
-  if (req.url === "/" || req.url.startsWith("/?")) {
+  const url = req.url.split("?")[0];
+  if (url === "/health") { res.writeHead(200); return res.end("ok"); }
+  if (url === "/") {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
     return fs.createReadStream(INDEX).pipe(res);
   }
+  // what the home page needs: current pull values and today's daily leaderboard
+  if (url === "/api/home") return json(res, { pulls: TIERS.map(t => t.pull), lim: LIM, day: today(), top: dailyTop(today()), players: (daily[today()] || []).length });
+  // playtest report: where human points came from since the last restart
+  if (url === "/api/balance") return json(res, { ...balance, lim: LIM, pulls: Object.fromEntries(TIERS.map(t => [t.name, t.pull])) });
   res.writeHead(404); res.end("not found");
 });
 const wss = new WebSocketServer({ server, maxPayload: 2048 });
@@ -289,9 +379,9 @@ wss.on("connection", ws => {
     let m; try { m = JSON.parse(data.toString()); } catch (e) { return; }
     if (m && typeof m === "object" && typeof m.t === "string") onMessage(ws, m);
   });
-  ws.on("close", () => leaveRoom(ws));
+  ws.on("close", () => dropped(ws));
   ws.on("error", () => {});
 });
 function shutdown() { saveAll(); process.exit(0); }
 process.on("SIGINT", shutdown); process.on("SIGTERM", shutdown);
-server.listen(PORT, () => log("Rare Rope listening on", PORT));
+server.listen(PORT, () => log("Rare Rope listening on", PORT, "| rope", LIM, "| pulls", TIERS.map(t => t.pull).join(",")));

@@ -16,17 +16,21 @@ Rules as implemented in `server.js`:
 - First player to claim an answer owns it for that category. Anyone repeating it pulls nothing ("taken").
 - Only answers on the category's list count. Typos and plurals are forgiven (`data.js`, `match`). Unknown answers are rejected and logged.
 - Rarity learns from real play: each answer's share starts at the hand-made guess in `categories.txt` (worth 40 pretend players) and moves toward how often real players give it (`liveShare` in `server.js`).
-- Modes: Quick match (public room, auto-start 10s after a 2nd player joins; a lone player gets a bot after 8s; teams are evened out with bots) and private rooms with a 4-letter code (host adds bots, picks bot level, starts).
+- Modes: Quick match (public room, auto-start 10s after a 2nd player joins; a lone player gets a bot after 8s; teams are evened out with bots), private rooms with a 4-letter code (host adds bots, picks bot level, starts), and the Daily challenge (solo, no bots, the same 6 categories for everyone on a UTC day, picked by a seeded shuffle in `dailyPrompts`; score = total pulls; leaderboard keeps each name's best score, top 10 shown).
+- Reconnect: a player whose connection drops mid-match keeps their seat for 30 seconds (`T.reconnect`). The client keeps a per-player secret key in sessionStorage and sends `resume`; a page reload also rejoins. Outside a match, a drop still removes the player.
+- Tuning without code changes: environment variables `RR_LIM` (rope steps to win, default 40) and `RR_PULLS` (five pull values Common..Legendary, default `1,2,4,6,9`). The page reads the live values from `/api/home`.
+- Balance report: `/api/balance` shows, since the last restart, how many human answers and points came from each tier, how many matches ended by rope vs. time, and how many "taken" repeats there were. Each finished match also writes one summary line to the server log.
 
 ## Files
 
 - `server.js`: the referee. Rooms, quick match, bots, claims, scoring, rope, stats persistence. The server decides everything; clients only send typed text.
 - `data.js`: loads `categories.txt`, tier thresholds (`TIERS`), answer matching.
-- `categories.txt`: 72 categories, about 2,200 answers. One category per line: `Prompt | Answer=share;Answer/alias/alias=share;...`. The first alias is the display name.
+- `categories.txt`: 102 categories, about 3,300 answers. One category per line: `Prompt | Answer=share;Answer/alias/alias=share;...`. The first alias is the display name.
 - `check.js`: `npm run check` validates the category file (duplicates, missing shares, too few rare answers).
-- `test.js`: `npm test` starts the server in fast mode and plays full matches with fake clients (20 checks).
+- `test.js`: `npm test` starts the server in fast mode and plays full matches with fake clients (30 checks, including daily, reconnect and the balance report).
+- `.github/workflows/test-and-deploy.yml`: GitHub runs `npm run check` and `npm test` on every push; on a push to `main` that passes, it calls the Render deploy hook (repo secret `RENDER_DEPLOY_HOOK_URL`).
 - `public/index.html`: the whole client in one file (WebSocket, no framework).
-- Runtime files (not in git): `data/stats.json` (learned rarity) and `data/unmatched.json` (answers players typed that were not on a list; the common ones should be added to `categories.txt`).
+- Runtime files (not in git): `data/stats.json` (learned rarity), `data/unmatched.json` (answers players typed that were not on a list; the common ones should be added to `categories.txt`) and `data/daily.json` (daily leaderboards, last few days).
 
 Stats are keyed by category text and answer name, not list position, so it is safe to edit and reorder `categories.txt`.
 
@@ -38,19 +42,21 @@ Run `npm test` and `npm run check` before every push. Tunable constants are at t
 ## Where it is deployed
 
 - Live at https://rare-rope.onrender.com on Render, Free plan, service name `rare-rope`, Node runtime, build `npm install`, start `npm start`, branch `main`.
-- It was created from the public repo URL, so there is NO auto-deploy. After pushing, redeploy in the Render dashboard: the service > Manual Deploy > Deploy latest commit.
-- Free plan limits: sleeps after 15 minutes idle (first visitor waits up to about 50 seconds), can restart at any time (drops running matches), and the filesystem is ephemeral, so `data/stats.json` and `data/unmatched.json` are erased on restart or redeploy. Download `data/unmatched.json` before redeploying if it matters.
+- It was created from the public repo URL, so Render does not watch the repo itself. Auto-deploy goes through the GitHub workflow: once the owner adds the Render Deploy Hook URL as the GitHub secret `RENDER_DEPLOY_HOOK_URL`, every passing push to `main` deploys. Until then, redeploy by hand: the service > Manual Deploy > Deploy latest commit.
+- Free plan limits: sleeps after 15 minutes idle (first visitor waits up to about 50 seconds), can restart at any time (drops running matches, and reconnect cannot help then), and the filesystem is ephemeral, so `data/stats.json`, `data/unmatched.json`, `data/daily.json` and the `/api/balance` numbers are erased on restart or redeploy. Download `data/unmatched.json` before redeploying if it matters.
 - GitHub repo: https://github.com/vkang1116/rare-rope (public). No secrets are used anywhere.
 
 ## Known limits and ideas for next steps
 
-1. Playtest with about 10 real people at once. Watch whether players chase rare answers or race for common ones. Tune pull values and `LIM` from what happens.
+Done in December 2026: 30 more categories (102 total), tuning knobs and the balance report, daily challenge, GitHub workflow for auto-deploy, reconnect.
+
+1. Playtest with about 10 real people at once, then read `/api/balance` before the server restarts. If most points come from Common answers, rare answers aren't worth chasing: raise the higher pulls (for example `RR_PULLS=1,2,5,8,12`). If matches always end by rope in the first prompts, raise `RR_LIM`. Pull values were not changed yet because there is no playtest data.
 2. Persistence: move stats and the unmatched log to a database or a persistent disk (needs a paid Render plan or another free database).
-3. Grow `categories.txt`; the starting shares are rough guesses. Aim for 100+ categories, 25+ answers each, and keep a mix of common and rare answers.
-4. Daily challenge mode (same categories for everyone, shared leaderboard) for retention.
-5. Reconnect support (a dropped player currently leaves the room), name filter, per-IP rate limits, report button.
+   This matters more now: daily leaderboards are erased on every restart.
+3. Keep growing `categories.txt` from `unmatched.json`; the starting shares are rough guesses.
+4. Daily challenge extras: one ranked attempt per player (needs accounts or a device id), a share-your-score button.
+5. Name filter, per-IP rate limits, report button.
 6. Money, later: cosmetics (rope and avatar skins), themed category packs, optional ads between matches. Do not make anything pay-to-win.
-7. Auto-deploy: connect the repo to Render through its GitHub integration or a Blueprint (`render.yaml`) so pushes deploy by themselves.
 
 ## Conventions
 

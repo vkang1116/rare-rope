@@ -23,8 +23,23 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   let ok = 0; const pass = m => { ok++; console.log("  ok -", m); };
 
   // 1. static page + health
-  const html = await new Promise((res, rej) => require("http").get("http://127.0.0.1:" + PORT + "/", r => { let b = ""; r.on("data", d => b += d); r.on("end", () => res(b)); }).on("error", rej));
+  const get = u => new Promise((res, rej) => require("http").get("http://127.0.0.1:" + PORT + u, r => { let b = ""; r.on("data", d => b += d); r.on("end", () => res(b)); }).on("error", rej));
+  const html = await get("/");
   assert(html.includes("Rare")); pass("serves the game page");
+  const home = JSON.parse(await get("/api/home"));
+  assert(home.pulls.length === 5 && /^\d{4}-\d\d-\d\d$/.test(home.day)); pass("home info gives pull values and today's date");
+
+  // daily challenge: started now, it plays in the background while the quick match runs
+  const d = client("Daisy"), d2 = client("Dex"); await d.ready; await d2.ready;
+  d.send({ t: "daily" }); d2.send({ t: "daily" });
+  await until(() => d.st && d.st.ph === "play" && d2.st && d2.st.ph === "play", 2000, "daily start");
+  assert(d.st.daily && d.st.pl.length === 1 && d.st.code !== d2.st.code); pass("daily challenge is a solo run with no bots");
+  assert.strictEqual(d.st.cat, d2.st.cat); pass("everyone gets the same daily categories");
+  const dcat = CATS.find(c => c.prompt === d.st.cat), drare = dcat.list.find(e => e.share < 0.8);
+  d.send({ t: "ans", text: drare.name }); await until(() => d.res.length, 2000, "daily result");
+  assert(d.res[0].pull >= 4); await sleep(300);
+  d.send({ t: "ans", text: drare.name }); await until(() => d.res.length > 1, 2000, "daily repeat");
+  assert(d.res[1].taken && d.res[1].pull === 0); pass("daily scores rare answers, and repeating one scores nothing");
 
   // 2. quick match: two strangers end up in the same public room and a match auto-starts
   const a = client("Ann"), b = client("Ben"); await a.ready; await b.ready;
@@ -62,6 +77,12 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   await until(() => a.st.ph === "over", 40000, "match end");
   pass("match finishes (" + a.st.np + " prompts)");
   await sleep(200);
+  const bal = JSON.parse(await get("/api/balance"));
+  assert(bal.matches >= 1 && Object.values(bal.tiers).some(t => t.points > 0)); pass("balance report counts where points came from");
+  await until(() => d.st.ph === "over" && d.st.result, 20000, "daily end");
+  assert(d.st.result.score >= 4 && d.st.result.rank >= 1 && d.st.board.some(e => e.nm === "Daisy")); pass("daily ends with a score, a rank and today's leaderboard (#" + d.st.result.rank + ")");
+  const home2 = JSON.parse(await get("/api/home"));
+  assert(home2.top.some(e => e.nm === "Daisy")); pass("home page shows the daily leaderboard"); d.ws.close(); d2.ws.close();
 
   // 5. private room: create, join by code, host-only controls, bots, start
   const h = client("Host"), g = client("Guest"); await h.ready; await g.ready;
@@ -72,8 +93,17 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   g.send({ t: "start" }); await sleep(300); assert.strictEqual(h.st.ph, "lobby"); pass("only the host can start");
   h.send({ t: "bot", add: true, tm: "L" }); await until(() => h.st.pl.length === 3, 2000, "bot"); pass("host can add a bot");
   h.send({ t: "start" }); await until(() => g.st.ph === "play", 2000, "start"); pass("host starts the match for everyone");
-  h.ws.close(); await until(() => g.st.host === g.st.you, 2000, "host migrates"); pass("host leaves, guest becomes host");
-  g.ws.close();
+  // reconnect: the guest's connection drops mid-match and comes back
+  const seat = { code: g.st.code, pid: g.st.you, key: g.st.rk };
+  g.ws.close(); await until(() => h.st.pl.some(p => p.id === seat.pid && p.off), 2000, "marked offline"); pass("dropped player keeps their seat for a while");
+  const bad = client("Bad"); await bad.ready; bad.send({ t: "resume", ...seat, key: "wrong" });
+  await until(() => bad.errs.length, 2000, "bad resume"); assert(!bad.st); pass("rejoining with the wrong key is refused"); bad.ws.close();
+  const g2 = client("Guest"); await g2.ready; g2.send({ t: "resume", ...seat });
+  await until(() => g2.st && g2.st.you === seat.pid && g2.st.ph === "play", 2000, "resume");
+  assert(!g2.st.pl.find(p => p.id === seat.pid).off); pass("dropped player rejoins the same seat mid-match");
+  h.ws.close(); await until(() => g2.st.host === g2.st.you && !g2.st.pl.some(p => p.nm === "Host"), 4000, "host migrates");
+  pass("host who doesn't come back is replaced by the guest");
+  g2.ws.close();
 
   // 6. solo player gets a bot opponent in quick match
   const s = client("Solo"); await s.ready; s.send({ t: "quick" });
