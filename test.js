@@ -6,13 +6,14 @@ const fs = require("fs"), os = require("os"), path = require("path");
 const assert = require("assert");
 const PORT = 3100 + Math.floor(Math.random() * 500);
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "rr-"));
-const srv = spawn("node", ["server.js"], { env: { ...process.env, PORT, RR_FAST: "1", DATA_DIR: DATA }, stdio: ["ignore", "inherit", "inherit"] });
+const srv = spawn("node", ["server.js"], { env: { ...process.env, PORT, RR_FAST: "1", DATA_DIR: DATA, RR_ADMIN_KEY: "test-key", RR_MAX_CONN_PER_IP: "16" }, stdio: ["ignore", "inherit", "inherit"] });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-function client(name) {
-  const c = { st: null, res: [], errs: [] };
+function client(name, dev) {
+  const c = { st: null, res: [], errs: [], closed: null };
   c.ws = new WebSocket("ws://127.0.0.1:" + PORT);
-  c.ready = new Promise(r => c.ws.on("open", () => { c.ws.send(JSON.stringify({ t: "hello", nm: name })); r(); }));
+  c.ready = new Promise(r => c.ws.on("open", () => { c.ws.send(JSON.stringify({ t: "hello", nm: name, dev })); r(); }));
   c.ws.on("message", d => { const m = JSON.parse(d); if (m.t === "state") c.st = m; else if (m.t === "res") c.res.push(m); else if (m.t === "err") c.errs.push(m); });
+  c.ws.on("close", code => (c.closed = code)); c.ws.on("error", () => {});
   c.send = o => c.ws.send(JSON.stringify(o));
   return c;
 }
@@ -27,11 +28,14 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   const html = await get("/");
   assert(html.includes("Rare")); pass("serves the game page");
   const home = JSON.parse(await get("/api/home"));
-  assert(home.pulls.length === 5 && /^\d{4}-\d\d-\d\d$/.test(home.day)); pass("home info gives pull values and today's date");
+  assert(home.pulls.length === 5 && /^\d{4}-\d\d-\d\d$/.test(home.day) && typeof home.online === "number"); pass("home info gives pull values, today's date and players online");
 
   // daily challenge: started now, it plays in the background while the quick match runs
   const d = client("Daisy"), d2 = client("Dex"); await d.ready; await d2.ready;
   d.send({ t: "daily" }); d2.send({ t: "daily" });
+  await until(() => d.st && d.st.ph === "break" && d.st.pi === -1, 2000, "get ready");
+  d.send({ t: "ans", text: "apple" }); await until(() => d.res.length, 2000, "early");
+  assert(d.res.shift().early); pass("matches open with a get-ready countdown; answers sent during it are refused");
   await until(() => d.st && d.st.ph === "play" && d2.st && d2.st.ph === "play", 2000, "daily start");
   assert(d.st.daily && d.st.pl.length === 1 && d.st.code !== d2.st.code); pass("daily challenge is a solo run with no bots");
   assert.strictEqual(d.st.cat, d2.st.cat); pass("everyone gets the same daily categories");
@@ -77,6 +81,7 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   // break between categories: shows the round result, and late answers are not judged against the next category
   await until(() => a.st.ph === "break", 5000, "break");
   assert(a.st.rev && a.st.rev.cat === cat.prompt && a.st.rev.missed.length > 0 && a.st.rev.pts); pass("break shows the round result and rare answers nobody found");
+  assert(a.st.mr >= a.res[0].pull + 1); pass("break shows each player their own points for the round (+" + a.st.mr + ")");
   const nres = a.res.length; a.send({ t: "ans", text: common.name });
   await until(() => a.res.length > nres, 2000, "late"); assert(a.res[nres].late); pass("answers sent during the break are ignored, not judged against the next category");
   await until(() => a.st.ph === "play" && a.st.pi === 1, 3000, "next prompt"); pass("next category starts after the break");
@@ -119,6 +124,17 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   await until(() => s.st && s.st.ph === "play" && s.st.pl.some(p => p.bot), 5000, "solo bot");
   pass("lone player gets a bot opponent and a match"); s.ws.close(); a.ws.close(); b.ws.close();
 
+  // daily: only the first run per device each day is ranked
+  const dv = client("Devi", "abcdef0123456789abcd"); await dv.ready;
+  dv.send({ t: "daily" }); await until(() => dv.st && dv.st.ph === "play", 2000, "daily 1");
+  assert.strictEqual(dv.st.ranked, true); const code1 = dv.st.code;
+  dv.send({ t: "daily" }); await until(() => dv.st.code !== code1 && dv.st.ph === "play", 2000, "daily 2");
+  assert.strictEqual(dv.st.ranked, false); pass("second daily run from the same device is a practice run"); dv.ws.close();
+
+  // owner-only list of unknown answers
+  assert.strictEqual(await get("/api/unmatched?key=wrong"), "not found");
+  assert(JSON.parse(await get("/api/unmatched?key=test-key"))[cat.prompt].some(e => e[0].includes("zzzxqv"))); pass("unknown answers can be downloaded with the admin key only");
+
   // name filter
   const rude = client("Sh1tHead"), ok2 = client("Dickens"); await rude.ready; await ok2.ready;
   rude.send({ t: "create" }); ok2.send({ t: "create" });
@@ -129,6 +145,14 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   // 7. abuse: oversized + garbage messages don't crash the server
   const x = client("X"); await x.ready; x.ws.send("not json"); x.ws.send(JSON.stringify({ t: "ans", text: 5 })); x.ws.send(JSON.stringify([1])); await sleep(200);
   assert(srv.exitCode === null); pass("garbage input doesn't crash the server"); x.ws.close();
+
+  // per-IP connection limit
+  const many = []; for (let i = 0; i < 20; i++) many.push(client("M" + i));
+  await sleep(500);
+  const refused = many.filter(c => c.closed === 1008).length;
+  assert(refused >= 4 && srv.exitCode === null); pass("too many connections from one network are refused (" + refused + " of 20)");
+  many.forEach(c => c.ws.close()); await sleep(200);
+  const after = client("Later"); await after.ready; assert(after.closed === null); pass("connections are accepted again once others close"); after.ws.close();
 
   // 8. statistics persisted
   srv.kill("SIGTERM"); await sleep(500);
