@@ -11,13 +11,15 @@ and everyone types answers at once for 30 seconds. Each accepted answer pulls th
 The rarer the answer, the harder it pulls (idea borrowed from the daily game Krillion, where rare answers score more).
 
 Rules as implemented in `server.js`:
-- 6 categories per match, 30 seconds each. First team to pull the rope 40 steps wins; otherwise whoever leads after 6 categories.
+- 6 categories per match, 30 seconds each, with a 5-second break between them (`BREAK_MS`, phase `"break"`). The break shows each team's points for the round and the 5 rarest answers nobody found; answers sent during it get `{late:true}` instead of being judged against the next category. First team to pull the rope 40 steps wins; otherwise whoever leads after 6 categories. The end screen names the match's rarest pull.
 - Pull by rarity tier (share = % of players who give that answer): Common 10%+ = +1, Uncommon 3%+ = +2, Rare 0.8%+ = +4, Epic 0.25%+ = +6, Legendary below that = +9.
 - First player to claim an answer owns it for that category. Anyone repeating it pulls nothing ("taken").
 - Only answers on the category's list count. Typos and plurals are forgiven (`data.js`, `match`). Unknown answers are rejected and logged.
 - Rarity learns from real play: each answer's share starts at the hand-made guess in `categories.txt` (worth 40 pretend players) and moves toward how often real players give it (`liveShare` in `server.js`).
 - Modes: Quick match (public room, auto-start 10s after a 2nd player joins; a lone player gets a bot after 8s; teams are evened out with bots), private rooms with a 4-letter code (host adds bots, picks bot level, starts), and the Daily challenge (solo, no bots, the same 6 categories for everyone on a UTC day, picked by a seeded shuffle in `dailyPrompts`; score = total pulls; leaderboard keeps each name's best score, top 10 shown).
 - Reconnect: a player whose connection drops mid-match keeps their seat for 30 seconds (`T.reconnect`). The client keeps a per-player secret key in sessionStorage and sends `resume`; a page reload also rejoins. Outside a match, a drop still removes the player.
+- Names: `safeName` in `server.js` swaps offensive names for "Player##". `BAD` words are blocked anywhere in a name (including l33t spellings); `BAD_WHOLE` words only when they are (almost) the whole name, so "Dickens" and "Grapefruit" stay allowed.
+- Client extras: rarity-colored chips and feed, synthesized sounds with a mute button (saved in localStorage), and a share button for daily scores (share sheet or clipboard).
 - Tuning without code changes: environment variables `RR_LIM` (rope steps to win, default 40) and `RR_PULLS` (five pull values Common..Legendary, default `1,2,4,6,9`). The page reads the live values from `/api/home`.
 - Balance report: `/api/balance` shows, since the last restart, how many human answers and points came from each tier, how many matches ended by rope vs. time, and how many "taken" repeats there were. Each finished match also writes one summary line to the server log.
 
@@ -27,7 +29,7 @@ Rules as implemented in `server.js`:
 - `data.js`: loads `categories.txt`, tier thresholds (`TIERS`), answer matching.
 - `categories.txt`: 102 categories, about 3,300 answers. One category per line: `Prompt | Answer=share;Answer/alias/alias=share;...`. The first alias is the display name.
 - `check.js`: `npm run check` validates the category file (duplicates, missing shares, too few rare answers).
-- `test.js`: `npm test` starts the server in fast mode and plays full matches with fake clients (30 checks, including daily, reconnect and the balance report).
+- `test.js`: `npm test` starts the server in fast mode and plays full matches with fake clients (36 checks, including daily, reconnect, the round break, the name filter and the balance report).
 - `.github/workflows/test-and-deploy.yml`: GitHub runs `npm run check` and `npm test` on every push; on a push to `main` that passes, it calls the Render deploy hook (repo secret `RENDER_DEPLOY_HOOK_URL`).
 - `public/index.html`: the whole client in one file (WebSocket, no framework).
 - Runtime files (not in git): `data/stats.json` (learned rarity), `data/unmatched.json` (answers players typed that were not on a list; the common ones should be added to `categories.txt`) and `data/daily.json` (daily leaderboards, last few days).
@@ -55,7 +57,7 @@ Done in December 2026: 30 more categories (102 total), tuning knobs and the bala
    This matters more now: daily leaderboards are erased on every restart.
 3. Keep growing `categories.txt` from `unmatched.json`; the starting shares are rough guesses.
 4. Daily challenge extras: one ranked attempt per player (needs accounts or a device id), a share-your-score button.
-5. Name filter, per-IP rate limits, report button.
+5. Per-IP rate limits, report button.
 6. Money, later: cosmetics (rope and avatar skins), themed category packs, optional ads between matches. Do not make anything pay-to-win.
 
 ## Conventions

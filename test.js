@@ -72,10 +72,19 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   await until(() => a.st.cl.some(c => c[0] === rare.name), 2000, "claim in state");
   const myTeam = a.st.pl.find(p => p.id === a.st.you).tm;
   assert(myTeam === "L" ? a.st.s > 0 || a.st.pl.some(p => p.bot) : a.st.s < 0 || a.st.pl.some(p => p.bot)); pass("rope state updates for everyone (rope=" + a.st.s + ")");
+  assert(a.st.cl.find(c => c[0] === rare.name)[3]); pass("claimed answers carry their rarity tier");
+
+  // break between categories: shows the round result, and late answers are not judged against the next category
+  await until(() => a.st.ph === "break", 5000, "break");
+  assert(a.st.rev && a.st.rev.cat === cat.prompt && a.st.rev.missed.length > 0 && a.st.rev.pts); pass("break shows the round result and rare answers nobody found");
+  const nres = a.res.length; a.send({ t: "ans", text: common.name });
+  await until(() => a.res.length > nres, 2000, "late"); assert(a.res[nres].late); pass("answers sent during the break are ignored, not judged against the next category");
+  await until(() => a.st.ph === "play" && a.st.pi === 1, 3000, "next prompt"); pass("next category starts after the break");
 
   // 4. match ends after the prompts, stats get recorded
   await until(() => a.st.ph === "over", 40000, "match end");
   pass("match finishes (" + a.st.np + " prompts)");
+  assert(a.st.best && a.st.best.name && a.st.best.tier); pass("end screen names the rarest pull (" + a.st.best.name + ", " + a.st.best.tier + ")");
   await sleep(200);
   const bal = JSON.parse(await get("/api/balance"));
   assert(bal.matches >= 1 && Object.values(bal.tiers).some(t => t.points > 0)); pass("balance report counts where points came from");
@@ -109,6 +118,13 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   const s = client("Solo"); await s.ready; s.send({ t: "quick" });
   await until(() => s.st && s.st.ph === "play" && s.st.pl.some(p => p.bot), 5000, "solo bot");
   pass("lone player gets a bot opponent and a match"); s.ws.close(); a.ws.close(); b.ws.close();
+
+  // name filter
+  const rude = client("Sh1tHead"), ok2 = client("Dickens"); await rude.ready; await ok2.ready;
+  rude.send({ t: "create" }); ok2.send({ t: "create" });
+  await until(() => rude.st && ok2.st, 2000, "named rooms");
+  assert(/^Player\d\d$/.test(rude.st.pl[0].nm) && ok2.st.pl[0].nm === "Dickens"); pass("offensive names are replaced, normal names are kept");
+  rude.ws.close(); ok2.ws.close();
 
   // 7. abuse: oversized + garbage messages don't crash the server
   const x = client("X"); await x.ready; x.ws.send("not json"); x.ws.send(JSON.stringify({ t: "ans", text: 5 })); x.ws.send(JSON.stringify([1])); await sleep(200);
