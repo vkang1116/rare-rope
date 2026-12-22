@@ -16,6 +16,7 @@ const FAST = !!process.env.RR_FAST; // shortens every timer, used by test.js
 const LIM = Math.max(5, Math.min(200, Math.round(+process.env.RR_LIM) || 40));
 const N_PROMPTS = 6, MAX_PLAYERS = 12, K = 40;
 const PROMPT_MS = FAST ? 3000 : 30000;
+const READY_MS = FAST ? 300 : 3000; // "get ready" countdown before the first category
 const BREAK_MS = FAST ? 500 : 5000; // pause between categories: shows the round result and the answers nobody found
 const T = {
   countdown: FAST ? 700 : 10000,   // public lobby: time from 2nd player to start
@@ -163,9 +164,10 @@ class Room {
       if (!this.count("R")) this.addBot("R");
       this.o = [...CATS.keys()].sort(() => Math.random() - 0.5).slice(0, N_PROMPTS);
     }
-    this.ph = "play"; this.s = 0; this.pi = 0; this.cl = []; this.fd = []; this.tally = {}; this.result = null; this.rev = null; this.best = null;
-    for (const p of this.players.values()) { p.sc = 0; p.subs.clear(); p.next = now() + 2500 + Math.random() * 2500; }
-    this.endAt = now() + PROMPT_MS; this.countdownAt = 0; this.aloneAt = 0; this.changed = true;
+    // starts with a short "get ready" break (pi = -1, no round result); nextPrompt() then opens category 1
+    this.ph = "break"; this.breakUntil = now() + READY_MS; this.s = 0; this.pi = -1; this.cl = []; this.fd = []; this.tally = {}; this.result = null; this.rev = null; this.best = null;
+    for (const p of this.players.values()) { p.sc = 0; p.rsc = 0; p.subs.clear(); }
+    this.countdownAt = 0; this.aloneAt = 0; this.changed = true;
     return true;
   }
   commitPrompt() { // feed real answers into the rarity statistics
@@ -214,7 +216,7 @@ class Room {
   }
   nextPrompt() {
     this.pi++; this.ph = "play"; this.cl = []; this.endAt = now() + PROMPT_MS; this.changed = true;
-    for (const p of this.players.values()) if (p.bot) p.next = now() + 1500 + Math.random() * 2500;
+    for (const p of this.players.values()) { p.rsc = 0; if (p.bot) p.next = now() + 1500 + Math.random() * 2500; }
   }
   reset() { // back to the lobby
     this.ph = "lobby"; this.s = 0; this.o = []; this.pi = 0; this.cl = []; this.fd = []; this.result = null; this.rev = null; this.best = null;
@@ -234,7 +236,7 @@ class Room {
       if (!this.best || share < this.best.sh) this.best = { sh: share, name: entry.name, tier: tier.name, p: pull, nm: p.nm, tm: p.tm };
       // the daily has no opponent, so the "rope" is just a running score with no end line
       this.s = this.daily ? this.s + pull : clamp(this.s + (p.tm === "L" ? pull : -pull));
-      p.sc += pull;
+      p.sc += pull; p.rsc = (p.rsc || 0) + pull;
       if (!p.bot) { const t = (this.tally[tier.name] = this.tally[tier.name] || { n: 0, pts: 0 }); t.n++; t.pts += pull; }
     }
     this.fd.unshift({ id: ++this.evId, nm: p.nm, name: entry.name, p: pull, tm: p.tm, tr: tier.name });
@@ -244,7 +246,7 @@ class Room {
     return { taken, pull, tier: tier.name, name: entry.name };
   }
   answer(p, text) {
-    if (this.ph === "break") return { late: true }; // typed for the category that just ended
+    if (this.ph === "break") return this.pi < 0 ? { early: true } : { late: true }; // typed before the start, or for the category that just ended
     if (this.ph !== "play") return null;
     const t = now(); if (t - p.lastAt < 250) return null; p.lastAt = t;
     const ci = this.o[this.pi];
@@ -309,7 +311,7 @@ class Room {
       cl: this.cl.map(c => [c.n, c.tm, c.p, c.tr]),
       fd: this.fd.map(f => [f.id, f.nm, f.name, f.p, f.tm, f.tr]),
       pl: [...this.players.values()].map(x => ({ id: x.id, nm: x.nm, tm: x.tm, sc: x.sc, bot: x.bot, off: !!x.goneAt })),
-      you: p.id, rk: p.key, host: this.hostId, lv: this.lv,
+      you: p.id, rk: p.key, mr: p.rsc || 0, host: this.hostId, lv: this.lv,
       day: this.day, result: this.result, ranked: this.ranked, board: this.daily && this.ph === "over" ? dailyTop(this.day) : null,
     };
   }

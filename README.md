@@ -11,7 +11,7 @@ The first player to claim an answer owns it for that category, so repeats pull n
 3. Open http://localhost:3000 in two browser tabs. Click "Quick match" in both.
    A lone player is given a bot after about 8 seconds.
 
-Run `npm test` to play full automated matches against the server (40 checks).
+Run `npm test` to play full automated matches against the server (42 checks).
 
 ## Put it on the internet
 

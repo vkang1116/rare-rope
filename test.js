@@ -33,6 +33,9 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   // daily challenge: started now, it plays in the background while the quick match runs
   const d = client("Daisy"), d2 = client("Dex"); await d.ready; await d2.ready;
   d.send({ t: "daily" }); d2.send({ t: "daily" });
+  await until(() => d.st && d.st.ph === "break" && d.st.pi === -1, 2000, "get ready");
+  d.send({ t: "ans", text: "apple" }); await until(() => d.res.length, 2000, "early");
+  assert(d.res.shift().early); pass("matches open with a get-ready countdown; answers sent during it are refused");
   await until(() => d.st && d.st.ph === "play" && d2.st && d2.st.ph === "play", 2000, "daily start");
   assert(d.st.daily && d.st.pl.length === 1 && d.st.code !== d2.st.code); pass("daily challenge is a solo run with no bots");
   assert.strictEqual(d.st.cat, d2.st.cat); pass("everyone gets the same daily categories");
@@ -78,6 +81,7 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   // break between categories: shows the round result, and late answers are not judged against the next category
   await until(() => a.st.ph === "break", 5000, "break");
   assert(a.st.rev && a.st.rev.cat === cat.prompt && a.st.rev.missed.length > 0 && a.st.rev.pts); pass("break shows the round result and rare answers nobody found");
+  assert(a.st.mr >= a.res[0].pull + 1); pass("break shows each player their own points for the round (+" + a.st.mr + ")");
   const nres = a.res.length; a.send({ t: "ans", text: common.name });
   await until(() => a.res.length > nres, 2000, "late"); assert(a.res[nres].late); pass("answers sent during the break are ignored, not judged against the next category");
   await until(() => a.st.ph === "play" && a.st.pi === 1, 3000, "next prompt"); pass("next category starts after the break");
