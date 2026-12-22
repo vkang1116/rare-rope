@@ -30,7 +30,7 @@ set `DATA_DIR` to its path, or move the stats into a database.
 
 - `server.js`: the referee. Rooms, quick match, bots, claims, scoring, rope. Clients only send
   typed text, so nobody can cheat by editing the page.
-- `categories.txt`: all categories and answers (102 categories, about 3,300 answers). A plain text file: one category per line, `Answer=share` separated by `;`, aliases with `/`. Add answers here, then run `npm run check`.
+- `categories.txt`: all categories and answers (122 categories, about 4,100 answers). A plain text file: one category per line, `Answer=share` separated by `;`, aliases with `/`. Add answers here, then run `npm run check`.
 - `data.js`: loads that file and does the answer matching (typos, plurals).
 - `check.js`: `npm run check` finds mistakes in the lists: duplicate answers, missing shares, categories with too few rare answers.
 - `public/index.html`: the whole client.

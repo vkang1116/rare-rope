@@ -29,7 +29,7 @@ Rules as implemented in `server.js`:
 
 - `server.js`: the referee. Rooms, quick match, bots, claims, scoring, rope, stats persistence. The server decides everything; clients only send typed text.
 - `data.js`: loads `categories.txt`, tier thresholds (`TIERS`), answer matching.
-- `categories.txt`: 102 categories, about 3,300 answers. One category per line: `Prompt | Answer=share;Answer/alias/alias=share;...`. The first alias is the display name.
+- `categories.txt`: 122 categories, about 4,100 answers. One category per line: `Prompt | Answer=share;Answer/alias/alias=share;...`. The first alias is the display name.
 - `check.js`: `npm run check` validates the category file (duplicates, missing shares, too few rare answers).
 - `test.js`: `npm test` starts the server in fast mode and plays full matches with fake clients (42 checks, including daily, reconnect, the round break, the name filter and the balance report).
 - `.github/workflows/test-and-deploy.yml`: GitHub runs `npm run check` and `npm test` on every push; on a push to `main` that passes, it calls the Render deploy hook (repo secret `RENDER_DEPLOY_HOOK_URL`).
