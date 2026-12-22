@@ -136,7 +136,8 @@ button,input{font:inherit;color:inherit}
 <section class="card hide" id="wait"><h2 id="waitTitle">Connecting…</h2><p class="sub" id="waitSub"></p><button class="btn ghost" id="waitBack">Back</button></section>
 
 <section class="card hide" id="lobby">
-  <div id="privHead"><div class="sub" style="text-align:center;margin:0">Room code. Friends type this to join.</div><div class="code" id="roomCode">----</div></div>
+  <div id="privHead"><div class="sub" style="text-align:center;margin:0">Share the invite link, or have friends type this code.</div><div class="code" id="roomCode">----</div>
+    <div style="text-align:center"><button class="btn ghost sm" id="inviteBtn" type="button">Copy invite link</button></div></div>
   <div id="pubHead" class="hide"><h2 style="text-align:center">Finding players…</h2><div class="sub" style="text-align:center" id="pubSub"></div></div>
   <div class="teams"><div class="team L"><h3>Team Teal</h3><div id="rsL"></div></div><div class="team R"><h3>Team Coral</h3><div id="rsR"></div></div></div>
   <button class="btn ghost sm" id="swapBtn">Switch my team</button>
@@ -252,6 +253,10 @@ $("dailyBtn").onclick=()=>{wait("Starting today's challenge…");connect(()=>sen
 $("createBtn").onclick=()=>{wait("Creating room…");connect(()=>send({t:"create"}))};
 $("myName").addEventListener("keydown",e=>{if(e.key==="Enter")$("quickBtn").click()});
 $("joinBtn").onclick=join;$("codeIn").addEventListener("keydown",e=>{if(e.key==="Enter")join()});
+$("inviteBtn").onclick=async()=>{
+  if(!st)return;const url=location.origin+"/?room="+st.code,txt="Join my Rare Rope game: "+url;
+  try{if(navigator.share&&matchMedia("(pointer:coarse)").matches){await navigator.share({text:txt});return}await navigator.clipboard.writeText(url);$("inviteBtn").textContent="Link copied!";setTimeout(()=>$("inviteBtn").textContent="Copy invite link",2000)}
+  catch(e){if(e&&e.name!=="AbortError")prompt("Send this link to your friends:",url)}};
 function join(){const c=$("codeIn").value.trim().toUpperCase();if(c.length!==4){$("homeErr").textContent="Enter the 4-letter room code.";return}wait("Joining "+c+"…");connect(()=>send({t:"join",code:c}))}
 function wait(t){waiting=true;$("homeErr").textContent="";$("waitTitle").textContent=t;$("waitSub").textContent="";show("wait")}
 $("waitBack").onclick=leave;$("leaveBtn").onclick=leave;$("leaveBtn2").onclick=leave;
@@ -350,6 +355,10 @@ setInterval(()=>{
   }
 },200);
 render();
+/* Invite links (/?room=CODE): fill in the code; joining needs a name, so join right away only if one is saved. */
+(()=>{const c=(new URLSearchParams(location.search).get("room")||"").toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,4);
+  if(c.length!==4||getSeat())return;$("codeIn").value=c;history.replaceState(null,"",location.pathname);
+  if($("myName").value.trim())join();else{$("homeErr").textContent="Type your name, then press Join to enter room "+c+".";$("myName").focus()}})();
 if(getSeat())tryResume(); // page reloaded mid-match: take the seat back
 </script>
 </body>

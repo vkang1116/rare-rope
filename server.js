@@ -321,7 +321,16 @@ class Room {
   }
 }
 function send(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
-setInterval(() => { for (const r of [...rooms.values()]) r.tick(); }, 250);
+/* A bug in one room must not stop the others: log it and close only that room. */
+setInterval(() => {
+  for (const r of [...rooms.values()]) {
+    try { r.tick(); } catch (e) {
+      log("room", r.code, "crashed:", e && e.stack || e);
+      for (const p of r.humans()) if (p.ws) { send(p.ws, { t: "left", why: "Something went wrong with that match. Sorry! Start a new one." }); p.ws.room = null; }
+      rooms.delete(r.code);
+    }
+  }
+}, 250);
 
 function findPublic() {
   for (const r of rooms.values()) if (r.pub && r.ph === "lobby" && r.players.size < MAX_PLAYERS && r.humans().length < MAX_PLAYERS - 2) return r;
@@ -455,7 +464,9 @@ wss.on("connection", (ws, req) => {
     const t = now(); ws.bucket = Math.min(30, ws.bucket + (t - ws.lastRefill) / 50); ws.lastRefill = t; // ~20 msgs/s
     if (ws.bucket < 1) return; ws.bucket--;
     let m; try { m = JSON.parse(data.toString()); } catch (e) { return; }
-    if (m && typeof m === "object" && typeof m.t === "string") onMessage(ws, m);
+    if (m && typeof m === "object" && typeof m.t === "string") {
+      try { onMessage(ws, m); } catch (e) { log("message", JSON.stringify(m).slice(0, 120), "failed:", e && e.stack || e); }
+    }
   });
   ws.on("close", () => dropped(ws));
   ws.on("error", () => {});
