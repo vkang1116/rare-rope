@@ -35,18 +35,20 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const STATS_FILE = path.join(DATA_DIR, "stats.json");
 const UNMATCHED_FILE = path.join(DATA_DIR, "unmatched.json");
 const DAILY_FILE = path.join(DATA_DIR, "daily.json");
+const DEVICES_FILE = path.join(DATA_DIR, "daily-devices.json");
 function readJson(f, d) { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { return d; } }
 /* Keyed by prompt text and answer name (not list position), so you can freely
    reorder, add or remove categories and answers without corrupting saved stats. */
 let stats = readJson(STATS_FILE, {});        // { "Name a fruit": { players, hits: { "Apple": n } } }
 let unmatched = readJson(UNMATCHED_FILE, {}); // { "Name a fruit": { "text": count } }
 let daily = readJson(DAILY_FILE, {});         // { "2026-12-16": [ { nm, sc } ] } best score per name
+let dailyDevices = readJson(DEVICES_FILE, {}); // { "2026-12-16": [ deviceId ] } devices that already used today's ranked run
 let dirty = false;
 function writeJson(f, obj) { fs.writeFileSync(f + ".tmp", JSON.stringify(obj)); fs.renameSync(f + ".tmp", f); }
 function saveAll() {
   if (!dirty) return;
   try {
-    writeJson(STATS_FILE, stats); writeJson(UNMATCHED_FILE, unmatched); writeJson(DAILY_FILE, daily);
+    writeJson(STATS_FILE, stats); writeJson(UNMATCHED_FILE, unmatched); writeJson(DAILY_FILE, daily); writeJson(DEVICES_FILE, dailyDevices);
     dirty = false;
   } catch (e) { log("save failed", e.message); }
 }
@@ -83,6 +85,15 @@ function dailyPrompts(day) {
   for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
   return idx.slice(0, N_PROMPTS);
 }
+/* One ranked daily run per device per day: the first run started counts, later ones are practice.
+   The device id is a random id the browser keeps; clearing it gets a new one, so this is a nudge, not security. */
+function claimDailyRun(day, dev) {
+  if (!dev) return true;
+  const list = (dailyDevices[day] = dailyDevices[day] || []);
+  if (list.includes(dev)) return false;
+  if (list.length < 100000) list.push(dev);
+  dirty = true; return true;
+}
 function dailyTop(day, n = 10) { return (daily[day] || []).slice(0, n); }
 function recordDaily(day, nm, sc) {
   const list = (daily[day] = daily[day] || []);
@@ -91,6 +102,7 @@ function recordDaily(day, nm, sc) {
   list.sort((a, b) => b.sc - a.sc);
   if (list.length > 500) list.length = 500;
   for (const d of Object.keys(daily)) if (d < day && Object.keys(daily).length > 3) delete daily[d]; // keep a few days
+  for (const d of Object.keys(dailyDevices)) if (d < day) delete dailyDevices[d];
   dirty = true;
   return 1 + list.findIndex(e => e.nm.toLowerCase() === key);
 }
@@ -112,7 +124,7 @@ class Room {
     this.players = new Map(); this.hostId = null;
     this.s = 0; this.o = []; this.pi = 0; this.cl = []; this.fd = []; this.evId = 0; this.tally = {};
     this.endAt = 0; this.lv = "normal"; this.countdownAt = 0; this.aloneAt = 0; this.overAt = 0;
-    this.lastSend = 0; this.changed = true; this.result = null; this.rev = null; this.breakUntil = 0; this.best = null;
+    this.lastSend = 0; this.changed = true; this.result = null; this.ranked = true; this.rev = null; this.breakUntil = 0; this.best = null;
   }
   humans() { return [...this.players.values()].filter(p => !p.bot); }
   count(tm) { return [...this.players.values()].filter(p => p.tm === tm).length; }
@@ -172,8 +184,8 @@ class Room {
     this.ph = "over"; this.overAt = now(); this.changed = true;
     if (this.daily) {
       const me = this.humans()[0];
-      if (me) this.result = { rank: me.sc > 0 ? recordDaily(this.day, me.nm, me.sc) : 0, score: me.sc };
-      log("daily", this.day, me ? me.nm : "?", "scored", me ? me.sc : 0);
+      if (me) this.result = { rank: me.sc > 0 && this.ranked ? recordDaily(this.day, me.nm, me.sc) : 0, score: me.sc, ranked: this.ranked };
+      log("daily", this.day, me ? me.nm : "?", "scored", me ? me.sc : 0, this.ranked ? "" : "(practice)");
       return;
     }
     const humans = this.humans().length, bots = this.players.size - humans;
@@ -298,7 +310,7 @@ class Room {
       fd: this.fd.map(f => [f.id, f.nm, f.name, f.p, f.tm, f.tr]),
       pl: [...this.players.values()].map(x => ({ id: x.id, nm: x.nm, tm: x.tm, sc: x.sc, bot: x.bot, off: !!x.goneAt })),
       you: p.id, rk: p.key, host: this.hostId, lv: this.lv,
-      day: this.day, result: this.result, board: this.daily && this.ph === "over" ? dailyTop(this.day) : null,
+      day: this.day, result: this.result, ranked: this.ranked, board: this.daily && this.ph === "over" ? dailyTop(this.day) : null,
     };
   }
   broadcast() {
@@ -315,6 +327,20 @@ function findPublic() {
 }
 
 /* ---------- connections ---------- */
+/* Per-IP limits, best effort (players behind one school or office network share an IP, so keep these generous).
+   RR_MAX_CONN_PER_IP: open connections per IP. Rooms (private and daily) one IP may start per minute: ROOMS_PER_MIN. */
+const MAX_CONN_PER_IP = Math.max(1, +process.env.RR_MAX_CONN_PER_IP || 20), ROOMS_PER_MIN = 20;
+const ipConns = new Map(), ipRooms = new Map();
+function clientIp(req) {
+  const xf = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim(); // Render's proxy sets this
+  return (xf || req.socket.remoteAddress || "?").slice(0, 64);
+}
+function roomQuota(ws) {
+  const t = now(), list = (ipRooms.get(ws.ip) || []).filter(x => t - x < 60000);
+  if (list.length >= ROOMS_PER_MIN) { ipRooms.set(ws.ip, list); return false; }
+  list.push(t); ipRooms.set(ws.ip, list); return true;
+}
+setInterval(() => { const t = now(); for (const [ip, l] of ipRooms) if (!l.some(x => t - x < 60000)) ipRooms.delete(ip); }, 60000).unref();
 const clean = s => String(s || "").replace(/[\u0000-\u001f\u007f<>&"'`]/g, "").trim().slice(0, 12);
 /* Name filter: catches common offensive words, including l33t spellings and spacing tricks.
    Add words to BAD (lowercase letters only). A blocked name becomes "Player##". */
@@ -349,7 +375,11 @@ function resume(ws, m) {
   if (!r.players.has(r.hostId)) r.hostId = p.id;
 }
 function onMessage(ws, m) {
-  if (m.t === "hello") { ws.nm = safeName(m.nm) || "Player" + Math.floor(10 + Math.random() * 90); return; }
+  if (m.t === "hello") {
+    ws.nm = safeName(m.nm) || "Player" + Math.floor(10 + Math.random() * 90);
+    ws.dev = typeof m.dev === "string" && /^[a-f0-9]{16,40}$/.test(m.dev) ? m.dev : null;
+    return;
+  }
   if (!ws.nm) return;
   const r = ws.room, p = r && r.players.get(ws.pid);
   switch (m.t) {
@@ -357,9 +387,12 @@ function onMessage(ws, m) {
     case "quick": { if (r) leaveRoom(ws); if (rooms.size > 300) return; findPublic().add(ws, ws.nm); } break;
     case "daily": {
       if (r) leaveRoom(ws); if (rooms.size > 300) return;
+      if (!roomQuota(ws)) return send(ws, { t: "err", msg: "Too many games started. Wait a minute and try again." });
       const room = new Room(genCode(), false, true); rooms.set(room.code, room); room.add(ws, ws.nm).tm = "L"; room.start();
+      room.ranked = claimDailyRun(room.day, ws.dev);
     } break;
-    case "create": if (!r && rooms.size < 300) { const room = new Room(genCode(), false); rooms.set(room.code, room); room.add(ws, ws.nm); } break;
+    case "create": if (!r && rooms.size < 300) {
+      if (!roomQuota(ws)) return send(ws, { t: "err", msg: "Too many rooms created. Wait a minute and try again." }); const room = new Room(genCode(), false); rooms.set(room.code, room); room.add(ws, ws.nm); } break;
     case "join": {
       if (r) break;
       const room = rooms.get(String(m.code || "").toUpperCase().slice(0, 4));
@@ -382,6 +415,7 @@ function onMessage(ws, m) {
 }
 
 const INDEX = path.join(__dirname, "public", "index.html");
+const ADMIN_KEY = process.env.RR_ADMIN_KEY || "";
 function json(res, obj) { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-cache" }); res.end(JSON.stringify(obj)); }
 const server = http.createServer((req, res) => {
   const url = req.url.split("?")[0];
@@ -391,13 +425,29 @@ const server = http.createServer((req, res) => {
     return fs.createReadStream(INDEX).pipe(res);
   }
   // what the home page needs: current pull values and today's daily leaderboard
-  if (url === "/api/home") return json(res, { pulls: TIERS.map(t => t.pull), lim: LIM, day: today(), top: dailyTop(today()), players: (daily[today()] || []).length });
+  if (url === "/api/home") return json(res, { pulls: TIERS.map(t => t.pull), lim: LIM, day: today(), top: dailyTop(today()), players: (daily[today()] || []).length, online: wss.clients.size });
   // playtest report: where human points came from since the last restart
   if (url === "/api/balance") return json(res, { ...balance, lim: LIM, pulls: Object.fromEntries(TIERS.map(t => [t.name, t.pull])) });
+  // owner only: answers players typed that are not on the lists, most common first. Needs RR_ADMIN_KEY set on the host;
+  // open /api/unmatched?key=YOUR_KEY before a redeploy erases them, and add the good ones to categories.txt.
+  if (url === "/api/unmatched" && ADMIN_KEY) {
+    const key = new URL(req.url, "http://x").searchParams.get("key") || "";
+    const a = crypto.createHash("sha256").update(key).digest(), b = crypto.createHash("sha256").update(ADMIN_KEY).digest();
+    if (crypto.timingSafeEqual(a, b)) {
+      const out = {};
+      for (const [cat, u] of Object.entries(unmatched)) out[cat] = Object.entries(u).sort((x, y) => y[1] - x[1]).slice(0, 100);
+      return json(res, out);
+    }
+  }
   res.writeHead(404); res.end("not found");
 });
 const wss = new WebSocketServer({ server, maxPayload: 2048 });
-wss.on("connection", ws => {
+wss.on("connection", (ws, req) => {
+  ws.ip = clientIp(req);
+  const n = (ipConns.get(ws.ip) || 0) + 1;
+  if (n > MAX_CONN_PER_IP) { ws.close(1008, "Too many connections from your network"); return; }
+  ipConns.set(ws.ip, n);
+  ws.on("close", () => { const c = (ipConns.get(ws.ip) || 1) - 1; if (c > 0) ipConns.set(ws.ip, c); else ipConns.delete(ws.ip); });
   ws.nm = null; ws.room = null; ws.pid = null; ws.bucket = 30; ws.lastRefill = now();
   ws.on("message", data => {
     const t = now(); ws.bucket = Math.min(30, ws.bucket + (t - ws.lastRefill) / 50); ws.lastRefill = t; // ~20 msgs/s

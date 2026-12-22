@@ -11,7 +11,7 @@ The first player to claim an answer owns it for that category, so repeats pull n
 3. Open http://localhost:3000 in two browser tabs. Click "Quick match" in both.
    A lone player is given a bot after about 8 seconds.
 
-Run `npm test` to play full automated matches against the server (36 checks).
+Run `npm test` to play full automated matches against the server (40 checks).
 
 ## Put it on the internet
 
@@ -49,12 +49,19 @@ Two of these can be changed on the host without touching code, as environment va
 Rare, Epic, Legendary). After a playtest, open `/api/balance` on the site to see how many points
 came from each rarity tier; it resets when the server restarts.
 
+## Owner tools
+
+Set `RR_ADMIN_KEY` to a long random word in Render (Environment). Then open
+`https://rare-rope.onrender.com/api/unmatched?key=THAT_WORD` to see what players typed that wasn't on
+the lists, most common first. Do this before a redeploy, which erases it, and add the good ones to
+`categories.txt`.
+
 ## Modes
 
 - Quick match: public room, bots even out the teams.
 - Private room: share a 4-letter code; the host adds bots and starts.
 - Daily challenge: a solo run with the same 6 categories for everyone that day, and a top-10
-  leaderboard of best scores.
+  leaderboard. The first run on each device counts; later runs that day are practice.
 
 If a player's connection drops during a match, their seat is kept for 30 seconds and the page
 rejoins by itself (reloading the page works too).

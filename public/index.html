@@ -115,7 +115,7 @@ button,input{font:inherit;color:inherit}
   <div class="two"><input class="in" id="codeIn" maxlength="4" placeholder="CODE" autocomplete="off"><button class="btn" id="joinBtn">Join</button></div>
   <div class="err" id="homeErr" aria-live="polite"></div>
   <div class="daily"><div class="lbl" style="margin-top:0">Today's daily challenge</div>
-    <p class="sub" style="margin-bottom:6px">Solo run: the same 6 categories for everyone today. Score as many pull points as you can. Your best run counts.</p>
+    <p class="sub" style="margin-bottom:6px">Solo run: the same 6 categories for everyone today. Score as many pull points as you can. Your first run each day goes on the leaderboard; later runs are practice.</p>
     <div class="lb" id="dailyTop"><div style="color:var(--mut)">Loading…</div></div></div>
 </section>
 
@@ -172,7 +172,8 @@ const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;"
 function legend(){$("tierLegend").innerHTML=TIERS.map(t=>`<div style="background:${t[2]}"><b>+${t[1]}</b>${t[0]}<br>${t[3]}</div>`).join("")}
 legend();
 const board=(rows,me)=>rows.length?rows.map((e,i)=>`<div${me&&e.nm===me?' style="font-weight:800"':""}><span>${i+1}. ${esc(e.nm)}</span><b>${e.sc}</b></div>`).join(""):'<div style="color:var(--mut)">Nobody has played today yet. Be first!</div>';
-function loadHome(){fetch("/api/home").then(r=>r.json()).then(d=>{d.pulls.forEach((p,i)=>TIERS[i][1]=p);legend();$("dailyTop").innerHTML=board(d.top,$("myName").value.trim())}).catch(()=>{$("dailyTop").innerHTML='<div style="color:var(--mut)">Leaderboard unavailable right now.</div>'})}
+function deviceId(){try{let d=localStorage.getItem("rr-dev");if(!d){d=[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,"0")).join("");localStorage.setItem("rr-dev",d)}return d}catch(e){return null}}
+function loadHome(){fetch("/api/home").then(r=>r.json()).then(d=>{d.pulls.forEach((p,i)=>TIERS[i][1]=p);legend();$("dailyTop").innerHTML=board(d.top,$("myName").value.trim());$("status").textContent=d.online>1?d.online+" playing now":"Live tug of war trivia"}).catch(()=>{$("dailyTop").innerHTML='<div style="color:var(--mut)">Leaderboard unavailable right now.</div>'})}
 loadHome();
 try{const n=localStorage.getItem("rr-name");if(n)$("myName").value=n}catch(e){}
 
@@ -205,9 +206,10 @@ function connect(then,isRetry){
   try{localStorage.setItem("rr-name",nm)}catch(e){}
   $("homeErr").textContent="";st=null;wantLeave=false;
   ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host);
-  ws.onopen=()=>{send({t:"hello",nm});then()};
+  ws.onopen=()=>{send({t:"hello",nm,dev:deviceId()});then()};
   ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}handle(m)};
-  ws.onclose=()=>{
+  ws.onclose=e=>{
+    if(e&&e.code===1008){ws=null;st=null;waiting=false;$("homeErr").textContent="Too many connections from your network. Close some tabs and try again.";render();return}
     const had=st;ws=null;st=null;
     if(!wantLeave&&(isRetry||(had&&had.ph==="play"))&&getSeat()){retryT=setTimeout(tryResume,isRetry?2000:300);return}
     waiting=false;if(!wantLeave){$("homeErr").textContent=had?"Connection lost. Please try again.":"Couldn't reach the server.";}render()};
@@ -281,7 +283,7 @@ function render(){
   }
   if(st.ph==="play"){
     show("play");$("catName").textContent=st.cat;
-    $("roundLbl").textContent="Prompt "+(st.pi+1)+" / "+st.np+(st.daily?"  ·  Daily challenge":me?"  ·  You: Team "+TEAM[me.tm]:"");
+    $("roundLbl").textContent="Prompt "+(st.pi+1)+" / "+st.np+(st.daily?(st.ranked===false?"  ·  Daily practice run":"  ·  Daily challenge"):me?"  ·  You: Team "+TEAM[me.tm]:"");
     if(st.pi!==lastPi){lastPi=st.pi;$("catName").classList.remove("flash");void $("catName").offsetWidth;$("catName").classList.add("flash");$("inp").focus()}
     $("claimed").innerHTML=st.cl.map(c=>`<span class="chip ${c[1]}" style="background:${TC[c[3]]||"#7d7868"}" title="${esc(c[3])}">${esc(c[0])} +${+c[2]}</span>`).join("")||'<span style="color:var(--mut);font-size:13px">Nothing yet. Be first!</span>';
     $("feed").innerHTML=st.fd.map(f=>`<div class="${f[4]}${f[3]?"":" dead"}"><span>${esc(f[1])}: ${esc(f[2])}</span><b style="color:${f[3]?TC[f[5]]||"inherit":"inherit"}">${f[3]?"+"+f[3]:"taken"}</b></div>`).join("")||'<div style="color:var(--mut)">Waiting for the first pull…</div>';
@@ -304,7 +306,7 @@ function render(){
   if(st.daily){
     const r=st.result||{score:st.s};
     $("endTitle").textContent="Daily score: "+r.score;
-    $("endSub").textContent=r.rank?"You're #"+r.rank+" today. Come back tomorrow for new categories!":"Come back tomorrow for new categories!";
+    $("endSub").textContent=r.ranked===false?"Practice run: only your first run each day goes on the leaderboard.":r.rank?"You're #"+r.rank+" today. Come back tomorrow for new categories!":"Come back tomorrow for new categories!";
     $("endBoard").innerHTML=board(st.board||[],me&&me.nm);
     $("againBtn").classList.remove("hide");$("againBtn").textContent="Try again";
     return;
