@@ -16,6 +16,7 @@ const FAST = !!process.env.RR_FAST; // shortens every timer, used by test.js
 const LIM = Math.max(5, Math.min(200, Math.round(+process.env.RR_LIM) || 40));
 const N_PROMPTS = 6, MAX_PLAYERS = 12, K = 40;
 const PROMPT_MS = FAST ? 3000 : 30000;
+const BREAK_MS = FAST ? 500 : 5000; // pause between categories: shows the round result and the answers nobody found
 const T = {
   countdown: FAST ? 700 : 10000,   // public lobby: time from 2nd player to start
   alone: FAST ? 600 : 8000,        // lone player waits this long, then a bot joins
@@ -111,7 +112,7 @@ class Room {
     this.players = new Map(); this.hostId = null;
     this.s = 0; this.o = []; this.pi = 0; this.cl = []; this.fd = []; this.evId = 0; this.tally = {};
     this.endAt = 0; this.lv = "normal"; this.countdownAt = 0; this.aloneAt = 0; this.overAt = 0;
-    this.lastSend = 0; this.changed = true; this.result = null;
+    this.lastSend = 0; this.changed = true; this.result = null; this.rev = null; this.breakUntil = 0; this.best = null;
   }
   humans() { return [...this.players.values()].filter(p => !p.bot); }
   count(tm) { return [...this.players.values()].filter(p => p.tm === tm).length; }
@@ -150,7 +151,7 @@ class Room {
       if (!this.count("R")) this.addBot("R");
       this.o = [...CATS.keys()].sort(() => Math.random() - 0.5).slice(0, N_PROMPTS);
     }
-    this.ph = "play"; this.s = 0; this.pi = 0; this.cl = []; this.fd = []; this.tally = {}; this.result = null;
+    this.ph = "play"; this.s = 0; this.pi = 0; this.cl = []; this.fd = []; this.tally = {}; this.result = null; this.rev = null; this.best = null;
     for (const p of this.players.values()) { p.sc = 0; p.subs.clear(); p.next = now() + 2500 + Math.random() * 2500; }
     this.endAt = now() + PROMPT_MS; this.countdownAt = 0; this.aloneAt = 0; this.changed = true;
     return true;
@@ -186,17 +187,25 @@ class Room {
     log(`match ${this.code} (${this.pub ? "quick" : "private"}) ${humans} humans ${bots} bots: ${win} wins, rope ${this.s}/${LIM}, after ${this.pi + 1} prompts | human pulls: ${tiers || "none"} | taken ${this.tally.taken || 0}`);
   }
   finish() {
-    if (this.ph !== "play") return;
+    if (this.ph !== "play" && this.ph !== "break") return;
     this.commitPrompt(); this.gameOver();
   }
+  endPrompt() { // time is up: show what happened this round, then a short break
+    const ci = this.o[this.pi], cat = CATS[ci], got = new Set(this.cl.map(c => c.e));
+    const pts = { L: 0, R: 0 }; for (const c of this.cl) pts[c.tm] += c.p;
+    const missed = cat.list.map((e, i) => ({ i, sh: liveShare(ci, i) })).filter(x => !got.has(x.i))
+      .sort((a, b) => a.sh - b.sh).slice(0, 5).map(x => [cat.list[x.i].name, tierOf(x.sh).name]);
+    this.rev = { cat: cat.prompt, pts, n: this.cl.length, total: cat.list.length, missed };
+    this.commitPrompt();
+    if (this.pi + 1 >= N_PROMPTS) return this.gameOver();
+    this.ph = "break"; this.breakUntil = now() + BREAK_MS; this.changed = true;
+  }
   nextPrompt() {
-    this.commitPrompt(); this.pi++;
-    if (this.pi >= N_PROMPTS) { this.pi = N_PROMPTS - 1; this.gameOver(); }
-    else { this.cl = []; this.endAt = now() + PROMPT_MS; }
-    this.changed = true;
+    this.pi++; this.ph = "play"; this.cl = []; this.endAt = now() + PROMPT_MS; this.changed = true;
+    for (const p of this.players.values()) if (p.bot) p.next = now() + 1500 + Math.random() * 2500;
   }
   reset() { // back to the lobby
-    this.ph = "lobby"; this.s = 0; this.o = []; this.pi = 0; this.cl = []; this.fd = []; this.result = null;
+    this.ph = "lobby"; this.s = 0; this.o = []; this.pi = 0; this.cl = []; this.fd = []; this.result = null; this.rev = null; this.best = null;
     for (const [id, p] of this.players) if (p.bot && !this.pub) continue; else if (p.bot) this.players.delete(id);
     for (const p of this.players.values()) p.sc = 0;
     this.changed = true;
@@ -209,19 +218,21 @@ class Room {
     let pull = 0;
     if (!taken) {
       pull = tier.pull;
-      this.cl.push({ e: ei, n: entry.name, tm: p.tm, p: pull });
+      this.cl.push({ e: ei, n: entry.name, tm: p.tm, p: pull, tr: tier.name });
+      if (!this.best || share < this.best.sh) this.best = { sh: share, name: entry.name, tier: tier.name, p: pull, nm: p.nm, tm: p.tm };
       // the daily has no opponent, so the "rope" is just a running score with no end line
       this.s = this.daily ? this.s + pull : clamp(this.s + (p.tm === "L" ? pull : -pull));
       p.sc += pull;
       if (!p.bot) { const t = (this.tally[tier.name] = this.tally[tier.name] || { n: 0, pts: 0 }); t.n++; t.pts += pull; }
     }
-    this.fd.unshift({ id: ++this.evId, nm: p.nm, name: entry.name, p: pull, tm: p.tm });
+    this.fd.unshift({ id: ++this.evId, nm: p.nm, name: entry.name, p: pull, tm: p.tm, tr: tier.name });
     if (this.fd.length > 6) this.fd.length = 6;
     this.changed = true;
     if (!this.daily && Math.abs(this.s) >= LIM) this.finish();
     return { taken, pull, tier: tier.name, name: entry.name };
   }
   answer(p, text) {
+    if (this.ph === "break") return { late: true }; // typed for the category that just ended
     if (this.ph !== "play") return null;
     const t = now(); if (t - p.lastAt < 250) return null; p.lastAt = t;
     const ci = this.o[this.pi];
@@ -265,7 +276,9 @@ class Room {
         if (this.countdownAt && t >= this.countdownAt) this.start();
       }
     } else if (this.ph === "play") {
-      if (t >= this.endAt) this.nextPrompt(); else this.botStep();
+      if (t >= this.endAt) this.endPrompt(); else this.botStep();
+    } else if (this.ph === "break") {
+      if (t >= this.breakUntil) this.nextPrompt();
     } else if (this.ph === "over" && (this.pub || this.daily) && t - this.overAt > T.overStay) {
       for (const p of this.humans()) if (p.ws) { send(p.ws, { t: "left", why: this.daily ? "" : "Match over. Start a new one!" }); p.ws.room = null; }
       rooms.delete(this.code); return;
@@ -277,10 +290,12 @@ class Room {
     return {
       t: "state", code: this.code, pub: this.pub, daily: this.daily, ph: this.ph, s: this.s, lim: LIM, np: N_PROMPTS, pi: this.pi,
       cat: this.ph === "play" ? CATS[this.o[this.pi]].prompt : null,
-      tl: this.ph === "play" ? Math.max(0, this.endAt - t) : 0, pms: PROMPT_MS,
+      tl: this.ph === "play" ? Math.max(0, this.endAt - t) : this.ph === "break" ? Math.max(0, this.breakUntil - t) : 0, pms: PROMPT_MS, bms: BREAK_MS,
+      rev: this.ph === "break" ? this.rev : null,
+      best: this.ph === "over" && this.best ? { name: this.best.name, tier: this.best.tier, p: this.best.p, nm: this.best.nm, tm: this.best.tm } : null,
       cd: this.countdownAt ? Math.max(0, this.countdownAt - t) : null,
-      cl: this.cl.map(c => [c.n, c.tm, c.p]),
-      fd: this.fd.map(f => [f.id, f.nm, f.name, f.p, f.tm]),
+      cl: this.cl.map(c => [c.n, c.tm, c.p, c.tr]),
+      fd: this.fd.map(f => [f.id, f.nm, f.name, f.p, f.tm, f.tr]),
       pl: [...this.players.values()].map(x => ({ id: x.id, nm: x.nm, tm: x.tm, sc: x.sc, bot: x.bot, off: !!x.goneAt })),
       you: p.id, rk: p.key, host: this.hostId, lv: this.lv,
       day: this.day, result: this.result, board: this.daily && this.ph === "over" ? dailyTop(this.day) : null,
@@ -301,6 +316,17 @@ function findPublic() {
 
 /* ---------- connections ---------- */
 const clean = s => String(s || "").replace(/[\u0000-\u001f\u007f<>&"'`]/g, "").trim().slice(0, 12);
+/* Name filter: catches common offensive words, including l33t spellings and spacing tricks.
+   Add words to BAD (lowercase letters only). A blocked name becomes "Player##". */
+const BAD = ["fuck", "shit", "cunt", "bitch", "whore", "slut", "nigg", "fagg", "faggot", "retard", "rapist", "nazi", "hitler", "kkk",
+  "penis", "vagina", "pussy", "porn", "twat", "wank", "jizz", "dickhead", "cocksuck"];       // blocked anywhere in a name
+const BAD_WHOLE = ["rape", "cock", "dick", "anal", "anus", "cum", "fag", "tits", "sex"];    // only alone ("Dick"), so "Dickens" is fine
+const LEET = { 0: "o", 1: "i", 3: "e", 4: "a", 5: "s", 7: "t", "@": "a", $: "s", "!": "i" };
+function rude(nm) {
+  const flat = String(nm).toLowerCase().replace(/[013457@$!]/g, c => LEET[c]).replace(/[^a-z]/g, "");
+  return BAD.some(w => flat.includes(w)) || BAD_WHOLE.some(w => flat.startsWith(w) && flat.length <= w.length + 1);
+}
+const safeName = s => { const n = clean(s); return n && !rude(n) ? n : ""; };
 function leaveRoom(ws) {
   const r = ws.room; if (!r) return;
   r.remove(ws.pid); ws.room = null; ws.pid = null;
@@ -309,7 +335,7 @@ function leaveRoom(ws) {
 function dropped(ws) {
   const r = ws.room, p = r && r.players.get(ws.pid);
   if (!p || p.ws !== ws) return;
-  if (r.ph !== "play") return leaveRoom(ws);
+  if (r.ph !== "play" && r.ph !== "break") return leaveRoom(ws);
   p.ws = null; p.goneAt = now(); r.changed = true;
   ws.room = null; ws.pid = null;
 }
@@ -323,7 +349,7 @@ function resume(ws, m) {
   if (!r.players.has(r.hostId)) r.hostId = p.id;
 }
 function onMessage(ws, m) {
-  if (m.t === "hello") { ws.nm = clean(m.nm) || "Player" + Math.floor(10 + Math.random() * 90); return; }
+  if (m.t === "hello") { ws.nm = safeName(m.nm) || "Player" + Math.floor(10 + Math.random() * 90); return; }
   if (!ws.nm) return;
   const r = ws.room, p = r && r.players.get(ws.pid);
   switch (m.t) {

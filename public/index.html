@@ -73,7 +73,13 @@ button,input{font:inherit;color:inherit}
 @keyframes sh{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .chip{padding:3px 10px;border-radius:99px;font-size:13px;font-weight:700;color:#fff}
-.chip.L{background:var(--a)}.chip.R{background:var(--b)}
+.chip.L{box-shadow:inset 4px 0 0 var(--a)}.chip.R{box-shadow:inset 4px 0 0 var(--b)}
+.chip.miss{box-shadow:none;opacity:.9}
+.snd{background:none;border:1px solid var(--line);border-radius:99px;padding:2px 10px;font-size:12px;font-weight:700;color:var(--mut);cursor:pointer;margin-left:8px}
+.brk{text-align:center}.brk .big{font-size:24px;font-weight:900;margin:4px 0}
+.brk .pts{display:flex;justify-content:center;gap:18px;font-weight:800;font-size:18px;margin:8px 0}
+.brk .chips{justify-content:center}
+.best{margin-top:10px;font-size:15px}
 .cols{display:grid;grid-template-columns:1.3fr 1fr;gap:12px}
 @media(max-width:560px){.cols{grid-template-columns:1fr}}
 .feed div,.lb div{font-size:14px;padding:3px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
@@ -87,7 +93,7 @@ button,input{font:inherit;color:inherit}
 </head>
 <body>
 <main class="wrap">
-<header class="top"><h1>Rare <span>Rope</span></h1><div class="rl" id="status">Live tug of war trivia</div></header>
+<header class="top"><h1>Rare <span>Rope</span></h1><div class="rl"><span id="status">Live tug of war trivia</span><button class="snd" id="sndBtn" type="button" aria-pressed="true">Sound on</button></div></header>
 <section class="arena" aria-label="Rope arena">
   <div class="zone l"></div><div class="zone r"></div><div class="mid"></div><div class="rope"></div>
   <div class="pl l" id="avL"><div class="nm">Teal</div><div class="hd" id="cnL">0</div><div class="arm"></div></div>
@@ -142,8 +148,16 @@ button,input{font:inherit;color:inherit}
   <div class="cols"><div><div class="lbl">Live pulls</div><div class="feed" id="feed"></div></div><div><div class="lbl">Top pullers</div><div class="lb" id="lb"></div></div></div>
 </section>
 
+<section class="card hide brk" id="brk">
+  <div class="pr"><span id="brkRound"></span><span id="brkSecs"></span></div>
+  <div class="big">Time's up!</div><div class="sub" id="brkCat" style="margin:0"></div>
+  <div class="pts" id="brkPts"></div><div class="sub" id="brkFound"></div>
+  <div class="lbl">Rarest answers nobody found</div><div class="chips" id="brkMissed"></div>
+</section>
+
 <section class="card hide end" id="over">
-  <div class="big" id="endTitle"></div><div class="sub" id="endSub"></div><div class="lb" id="endLb"></div><div class="hide" id="endBoardWrap" style="text-align:left"><div class="lbl">Today's top 10</div><div class="lb" id="endBoard"></div></div>
+  <div class="big" id="endTitle"></div><div class="sub" id="endSub"></div><div class="best" id="endBest"></div><div class="lb" id="endLb"></div><div class="hide" id="endBoardWrap" style="text-align:left"><div class="lbl">Today's top 10</div><div class="lb" id="endBoard"></div></div>
+  <button class="btn alt hide" id="shareBtn">Share my score</button>
   <button class="btn" id="againBtn">Play again</button>
   <button class="btn ghost" id="leaveBtn2">Leave</button>
 </section>
@@ -162,6 +176,14 @@ function loadHome(){fetch("/api/home").then(r=>r.json()).then(d=>{d.pulls.forEac
 loadHome();
 try{const n=localStorage.getItem("rr-name");if(n)$("myName").value=n}catch(e){}
 
+/* Sounds: tiny synthesized beeps, no files. Rarer pulls play higher notes. */
+let ac=null,muted=false;try{muted=localStorage.getItem("rr-mute")==="1"}catch(e){}
+function tone(f,dur,type,vol,delay){if(muted)return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();const t=ac.currentTime+(delay||0),o=ac.createOscillator(),g=ac.createGain();o.type=type||"triangle";o.frequency.value=f;g.gain.setValueAtTime(vol||.12,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+dur)}catch(e){}}
+const SFX={pull:tier=>{const i=Math.max(0,TIERS.findIndex(t=>t[0]===tier));[523,659,784,988,1175].slice(0,i+1).forEach((f,k)=>tone(f,.16,"triangle",.1,k*.06))},
+  miss:()=>tone(160,.18,"square",.05),round:()=>{tone(392,.15);tone(523,.2,"triangle",.12,.12)},
+  win:()=>[523,659,784,1047].forEach((f,k)=>tone(f,.25,"triangle",.12,k*.12)),lose:()=>[392,330,262].forEach((f,k)=>tone(f,.3,"sine",.1,k*.15))};
+function sndLabel(){$("sndBtn").textContent=muted?"Sound off":"Sound on";$("sndBtn").setAttribute("aria-pressed",String(!muted))}
+sndLabel();$("sndBtn").onclick=()=>{muted=!muted;try{localStorage.setItem("rr-mute",muted?"1":"0")}catch(e){}sndLabel();if(!muted)tone(660,.12)};
 let ws=null,st=null,recvAt=0,lastPi=-1,seenEv=null,wantLeave=false,toastT=null,waiting=false,retries=0,retryT=null;
 /* Reconnect: remember our seat so a dropped connection or a page reload can take it back (server keeps it 30s). */
 const RKEY="rr-seat";
@@ -193,11 +215,15 @@ function connect(then,isRetry){
 function handle(m){
   if(m.t==="state"){
     if(seenEv===null){seenEv=new Set(m.fd.map(f=>f[0]))}
-    waiting=false;retries=0;st=m;recvAt=Date.now();saveSeat();render();
+    const prev=st&&st.ph;waiting=false;retries=0;st=m;recvAt=Date.now();saveSeat();
+    if(prev==="play"&&m.ph==="break")SFX.round();
+    if(prev&&prev!=="over"&&m.ph==="over"){const me=m.pl.find(p=>p.id===m.you);if(m.daily||!me||(m.s>0?"L":m.s<0?"R":"")===me.tm)SFX.win();else SFX.lose()}
+    render();
   }else if(m.t==="res"){
-    if(m.nomatch){toast("Not on the list. Try another!","bad");shake()}
-    else if(m.taken)toast(m.name+" was already taken","bad");
-    else toast(m.name+": "+m.tier+" +"+m.pull+"!",null,TC[m.tier]);
+    if(m.late){toast("Too late for that one. Next category coming up!","bad")}
+    else if(m.nomatch){toast("Not on the list. Try another!","bad");shake();SFX.miss()}
+    else if(m.taken){toast(m.name+" was already taken","bad");SFX.miss()}
+    else{toast(m.name+": "+m.tier+" +"+m.pull+"!",null,TC[m.tier]);SFX.pull(m.tier)}
   }else if(m.t==="err"){waiting=false;retries=0;if(m.resume)clearSeat();$("homeErr").textContent=m.msg;st=null;render()}
   else if(m.t==="left"){waiting=false;st=null;seenEv=null;clearSeat();if(m.why)$("homeErr").textContent=m.why;render()}
 }
@@ -212,13 +238,18 @@ $("waitBack").onclick=leave;$("leaveBtn").onclick=leave;$("leaveBtn2").onclick=l
 $("swapBtn").onclick=()=>{const me=mine();if(me)send({t:"team",tm:me.tm==="L"?"R":"L"})};
 $("addBotL").onclick=()=>send({t:"bot",add:true,tm:"L"});$("addBotR").onclick=()=>send({t:"bot",add:true,tm:"R"});$("delBot").onclick=()=>send({t:"bot",add:false});
 document.querySelectorAll("[data-lv]").forEach(b=>b.onclick=()=>send({t:"lvl",lv:b.dataset.lv}));
+$("shareBtn").onclick=async()=>{
+  if(!st||!st.daily)return;const r=st.result||{score:st.s};
+  const txt="I pulled "+r.score+" points in the Rare Rope daily challenge ("+st.day+")"+(r.rank?", #"+r.rank+" today":"")+". Rarer answers pull harder. Can you beat me? "+location.origin;
+  try{if(navigator.share){await navigator.share({text:txt});return}await navigator.clipboard.writeText(txt);$("shareBtn").textContent="Copied! Paste it anywhere";setTimeout(()=>$("shareBtn").textContent="Share my score",2500)}
+  catch(e){if(e&&e.name!=="AbortError")prompt("Copy this:",txt)}};
 $("startBtn").onclick=()=>send({t:"start"});
 $("againBtn").onclick=()=>{if(st&&st.daily){seenEv=null;lastPi=-1;st=null;wait("Starting today's challenge…");send({t:"daily"})}else if(st&&st.pub){seenEv=null;lastPi=-1;st=null;wait("Finding a match…");send({t:"quick"})}else send({t:"again"})};
 $("form").addEventListener("submit",ev=>{ev.preventDefault();const v=$("inp").value.trim();$("inp").value="";if(!v||!st||st.ph!=="play")return;send({t:"ans",text:v})});
 
 function toast(txt,kind,color){const f=$("fb");f.textContent=txt;f.style.color=color||(kind==="bad"?"#d9382c":"var(--ink)");clearTimeout(toastT);toastT=setTimeout(()=>{f.textContent=""},2500)}
 function shake(){const f=$("form");f.classList.remove("shake");void f.offsetWidth;f.classList.add("shake")}
-function show(id){["home","wait","lobby","play","over"].forEach(x=>$(x).classList.toggle("hide",x!==id))}
+function show(id){["home","wait","lobby","play","brk","over"].forEach(x=>$(x).classList.toggle("hide",x!==id))}
 function mine(){return st&&st.pl.find(p=>p.id===st.you)}
 function setArena(s,lim,cL,cR){
   s=Math.max(-lim,Math.min(lim,s));const x=50-(s/lim)*46;$("knot").style.left=x+"%";
@@ -252,13 +283,23 @@ function render(){
     show("play");$("catName").textContent=st.cat;
     $("roundLbl").textContent="Prompt "+(st.pi+1)+" / "+st.np+(st.daily?"  ·  Daily challenge":me?"  ·  You: Team "+TEAM[me.tm]:"");
     if(st.pi!==lastPi){lastPi=st.pi;$("catName").classList.remove("flash");void $("catName").offsetWidth;$("catName").classList.add("flash");$("inp").focus()}
-    $("claimed").innerHTML=st.cl.map(c=>`<span class="chip ${c[1]}">${esc(c[0])} +${+c[2]}</span>`).join("")||'<span style="color:var(--mut);font-size:13px">Nothing yet. Be first!</span>';
-    $("feed").innerHTML=st.fd.map(f=>`<div class="${f[4]}${f[3]?"":" dead"}"><span>${esc(f[1])}: ${esc(f[2])}</span><b>${f[3]?"+"+f[3]:"taken"}</b></div>`).join("")||'<div style="color:var(--mut)">Waiting for the first pull…</div>';
+    $("claimed").innerHTML=st.cl.map(c=>`<span class="chip ${c[1]}" style="background:${TC[c[3]]||"#7d7868"}" title="${esc(c[3])}">${esc(c[0])} +${+c[2]}</span>`).join("")||'<span style="color:var(--mut);font-size:13px">Nothing yet. Be first!</span>';
+    $("feed").innerHTML=st.fd.map(f=>`<div class="${f[4]}${f[3]?"":" dead"}"><span>${esc(f[1])}: ${esc(f[2])}</span><b style="color:${f[3]?TC[f[5]]||"inherit":"inherit"}">${f[3]?"+"+f[3]:"taken"}</b></div>`).join("")||'<div style="color:var(--mut)">Waiting for the first pull…</div>';
     lb($("lb"),st.pl);
     for(const f of st.fd){if(!seenEv.has(f[0])){seenEv.add(f[0]);if(f[3]>0)floatPull(f[4],f[3],st.s,st.lim)}}
     return;
   }
+  if(st.ph==="break"){
+    show("brk");const r=st.rev||{pts:{L:0,R:0},missed:[]};
+    $("brkRound").textContent="Category "+(st.pi+1)+" of "+st.np+" done";$("brkCat").textContent=r.cat||"";
+    $("brkPts").innerHTML=st.daily?`<span style="color:var(--a)">You +${r.pts.L}</span>`:`<span style="color:var(--a)">Teal +${r.pts.L}</span><span style="color:var(--b)">Coral +${r.pts.R}</span>`;
+    $("brkFound").textContent="Found "+r.n+" of "+r.total+" answers on the list.";
+    $("brkMissed").innerHTML=r.missed.map(x=>`<span class="chip miss" style="background:${TC[x[1]]}">${esc(x[0])} · ${esc(x[1])}</span>`).join("")||'<span style="color:var(--mut);font-size:13px">You found them all!</span>';
+    return;
+  }
   show("over");
+  const b=st.best;$("endBest").innerHTML=b?`Rarest pull: <b style="color:${TC[b.tier]}">${esc(b.name)}</b> (${esc(b.tier)} +${+b.p}) by ${esc(b.nm)}`:"";
+  $("shareBtn").classList.toggle("hide",!st.daily);
   $("endBoardWrap").classList.toggle("hide",!st.daily);$("endLb").classList.toggle("hide",!!st.daily);
   if(st.daily){
     const r=st.result||{score:st.s};
@@ -277,6 +318,7 @@ function render(){
 }
 setInterval(()=>{
   if(!st)return;const el=Date.now()-recvAt;
+  if(st.ph==="break"){$("brkSecs").textContent="Next category in "+Math.ceil(Math.max(0,st.tl-el)/1000)+"s"}
   if(st.ph==="play"){const left=Math.max(0,st.tl-el);$("bar").style.width=(left/st.pms*100)+"%";$("tb").classList.toggle("low",left<6000);$("secsLbl").textContent=Math.ceil(left/1000)+"s left"}
   if(st.ph==="lobby"&&st.pub){
     const humans=st.pl.filter(p=>!p.bot).length;
