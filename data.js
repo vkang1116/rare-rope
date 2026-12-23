@@ -17,6 +17,8 @@ if (process.env.RR_PULLS) {
   else console.log("RR_PULLS ignored: needs 5 whole numbers like 1,2,4,6,9");
 }
 const tierOf = s => TIERS.find(t => s >= t.min);
+/* Category packs a private-room host can pick. Each category line in categories.txt ends its prompt with #pack. */
+const PACKS = { mixed: "Everything", food: "Food & drink", animals: "Animals", science: "Science & nature", world: "World & places", fun: "Games, arts & sports", everyday: "Everyday stuff" };
 /* Normalise typed text so "C++", "Dunkin'", "Café" and "the Moon" compare sensibly. */
 const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
   .replace(/\+/g, " plus ").replace(/#/g, " sharp ").replace(/&/g, " and ")
@@ -28,13 +30,14 @@ function parse(text) {
     if (!line.trim() || line.trim().startsWith("#")) continue;
     const bar = line.indexOf("|");
     if (bar < 0) throw new Error("categories.txt: missing '|' in: " + line.slice(0, 50));
-    const prompt = line.slice(0, bar).trim();
+    const head = line.slice(0, bar).trim(), hash = head.indexOf("#");
+    const prompt = (hash < 0 ? head : head.slice(0, hash)).trim(), pack = hash < 0 ? "" : head.slice(hash + 1).trim();
     const list = line.slice(bar + 1).split(";").map(e => e.trim()).filter(Boolean).map(e => {
       const eq = e.lastIndexOf("=");
       const names = (eq < 0 ? e : e.slice(0, eq)).split("/").map(x => x.trim()).filter(Boolean);
       return { name: names[0], aliases: names.map(norm), share: eq < 0 ? NaN : parseFloat(e.slice(eq + 1)) };
     });
-    cats.push({ prompt, list });
+    cats.push({ prompt, pack, list });
   }
   return cats;
 }
@@ -63,4 +66,4 @@ function match(cat, raw) {
   cat.list.forEach((e, idx) => { for (const a of e.aliases) { const d = lev(q, a); if (d < bd) { bd = d; best = idx; tie = false; } else if (d === bd && idx !== best) tie = true; } });
   return bd <= tol && !tie ? best : -1;
 }
-module.exports = { CATS, TIERS, tierOf, match, norm };
+module.exports = { CATS, TIERS, PACKS, tierOf, match, norm };

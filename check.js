@@ -1,6 +1,6 @@
 "use strict";
 /* Quality check for categories.txt. Run: npm run check */
-const { CATS, tierOf, norm, match } = require("./data");
+const { CATS, PACKS, tierOf, norm, match } = require("./data");
 let errors = 0, warns = 0, entries = 0;
 const err = m => { errors++; console.log("  ERROR  " + m); };
 const warn = m => { warns++; console.log("  warn   " + m); };
@@ -9,6 +9,7 @@ for (const c of CATS) {
   const tag = "[" + c.prompt + "] ";
   if (prompts.has(c.prompt)) err(tag + "duplicate category"); prompts.add(c.prompt);
   if (!/^Name /.test(c.prompt)) warn(tag + "prompts should start with 'Name'");
+  if (!c.pack || c.pack === "mixed" || !PACKS[c.pack]) err(tag + "needs a pack after the prompt, like '#food' (one of: " + Object.keys(PACKS).filter(k => k !== "mixed").join(", ") + ")");
   const seen = new Map();
   c.list.forEach(e => {
     entries++;
@@ -31,5 +32,8 @@ for (const c of CATS) {
 }
 const tiers = {}; CATS.forEach(c => c.list.forEach(e => { const t = tierOf(e.share).name; tiers[t] = (tiers[t] || 0) + 1; }));
 console.log("\n" + CATS.length + " categories, " + entries + " answers.  By tier: " + Object.entries(tiers).map(([k, v]) => k + " " + v).join(", "));
+const packs = {}; CATS.forEach(c => (packs[c.pack] = (packs[c.pack] || 0) + 1));
+for (const k of Object.keys(PACKS)) if (k !== "mixed" && (packs[k] || 0) < 8) err("pack " + k + " has only " + (packs[k] || 0) + " categories (needs 8+)");
+console.log("Packs: " + Object.entries(packs).map(([k, v]) => k + " " + v).join(", "));
 console.log(errors + " errors, " + warns + " warnings");
 process.exit(errors ? 1 : 0);

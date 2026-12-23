@@ -11,7 +11,7 @@ The first player to claim an answer owns it for that category, so repeats pull n
 3. Open http://localhost:3000 in two browser tabs. Click "Quick match" in both.
    A lone player is given a bot after about 8 seconds.
 
-Run `npm test` to play full automated matches against the server (42 checks).
+Run `npm test` to play full automated matches against the server (47 checks).
 
 ## Put it on the internet
 
@@ -25,6 +25,17 @@ This is a normal Node web service, so any host that runs Node works. Render.com 
 Free tiers sleep when idle and may erase files on restart. That is fine for testing, but
 `data/stats.json` (learned rarity) would be lost. For a real launch, add a persistent disk and
 set `DATA_DIR` to its path, or move the stats into a database.
+
+## Getting players
+
+Built-in features that help the game spread:
+- **Daily challenge** with a number, a day streak and a "Share my grid" button that posts colored squares (one row per category, one square per answer, colored by rarity).
+- **Invite links** and **category packs** (Food, Animals, Science, World, Games and arts, Everyday) for private rooms: good for classrooms, parties and team calls.
+- **Link previews**: sharing the URL shows a picture card (`public/og.png`).
+- **Search engines**: a "How to play" section, `robots.txt`, `sitemap.xml` and structured data. You can submit the site to Google Search Console to get indexed faster.
+- **Add to home screen**: the game installs like an app on phones.
+
+If you move to your own domain, set `RR_PUBLIC_URL` (for example `https://rarerope.com`) so previews and the sitemap point there.
 
 ## How it works
 

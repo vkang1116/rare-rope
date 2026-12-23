@@ -27,8 +27,13 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   const get = u => new Promise((res, rej) => require("http").get("http://127.0.0.1:" + PORT + u, r => { let b = ""; r.on("data", d => b += d); r.on("end", () => res(b)); }).on("error", rej));
   const html = await get("/");
   assert(html.includes("Rare")); pass("serves the game page");
+  assert(html.includes('og:image" content="http://127.0.0.1:' + PORT + '/og.png') && !html.includes("%ORIGIN%") && html.includes("application/ld+json")); pass("page has a full link-preview image and search info");
+  const raw = u => new Promise((res, rej) => require("http").get("http://127.0.0.1:" + PORT + u, r => { const b = []; r.on("data", d => b.push(d)); r.on("end", () => res({ code: r.statusCode, type: r.headers["content-type"], body: Buffer.concat(b) })); }).on("error", rej));
+  const og = await raw("/og.png"), man = await raw("/manifest.webmanifest"), robots = await raw("/robots.txt"), map = await raw("/sitemap.xml");
+  assert(og.code === 200 && og.type === "image/png" && og.body.length > 1000 && JSON.parse(man.body).icons.length === 2);
+  assert(/Sitemap: http:\/\/127\.0\.0\.1:\d+\/sitemap\.xml/.test(robots.body) && map.body.toString().includes("<loc>")); pass("share image, app manifest, robots.txt and sitemap are served");
   const home = JSON.parse(await get("/api/home"));
-  assert(home.pulls.length === 5 && /^\d{4}-\d\d-\d\d$/.test(home.day) && typeof home.online === "number"); pass("home info gives pull values, today's date and players online");
+  assert(home.pulls.length === 5 && /^\d{4}-\d\d-\d\d$/.test(home.day) && typeof home.online === "number" && home.no >= 1); pass("home info gives pull values, today's date and players online");
 
   // daily challenge: started now, it plays in the background while the quick match runs
   const d = client("Daisy"), d2 = client("Dex"); await d.ready; await d2.ready;
@@ -95,6 +100,7 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   assert(bal.matches >= 1 && Object.values(bal.tiers).some(t => t.points > 0)); pass("balance report counts where points came from");
   await until(() => d.st.ph === "over" && d.st.result, 20000, "daily end");
   assert(d.st.result.score >= 4 && d.st.result.rank >= 1 && d.st.board.some(e => e.nm === "Daisy")); pass("daily ends with a score, a rank and today's leaderboard (#" + d.st.result.rank + ")");
+  const gr = d.st.result.grid; assert(d.st.result.no === home.no && gr.length === 6 && gr[0].length === 1 && gr[0][0] >= 2); pass("daily result has the puzzle number and a share grid of answer rarities");
   const home2 = JSON.parse(await get("/api/home"));
   assert(home2.top.some(e => e.nm === "Daisy")); pass("home page shows the daily leaderboard"); d.ws.close(); d2.ws.close();
 
@@ -105,8 +111,11 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   g.send({ t: "join", code: "ZZZZ" }); await until(() => g.errs.length, 2000, "bad join"); pass("bad code gives an error");
   g.send({ t: "join", code }); await until(() => g.st && g.st.pl.length === 2, 2000, "guest joined");
   g.send({ t: "start" }); await sleep(300); assert.strictEqual(h.st.ph, "lobby"); pass("only the host can start");
+  assert(h.st.packs && h.st.packs.food && h.st.pack === "mixed"); g.send({ t: "pack", pack: "food" }); await sleep(200); assert.strictEqual(h.st.pack, "mixed");
+  h.send({ t: "pack", pack: "nope" }); h.send({ t: "pack", pack: "animals" }); await until(() => g.st.pack === "animals", 2000, "pack"); pass("only the host picks a category pack");
   h.send({ t: "bot", add: true, tm: "L" }); await until(() => h.st.pl.length === 3, 2000, "bot"); pass("host can add a bot");
   h.send({ t: "start" }); await until(() => g.st.ph === "play", 2000, "start"); pass("host starts the match for everyone");
+  assert.strictEqual(CATS.find(c => c.prompt === g.st.cat).pack, "animals"); pass("the match uses the chosen pack's categories");
   // reconnect: the guest's connection drops mid-match and comes back
   const seat = { code: g.st.code, pid: g.st.you, key: g.st.rk };
   g.ws.close(); await until(() => h.st.pl.some(p => p.id === seat.pid && p.off), 2000, "marked offline"); pass("dropped player keeps their seat for a while");
