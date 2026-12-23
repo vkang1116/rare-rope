@@ -8,8 +8,18 @@
 <meta property="og:title" content="Rare Rope: Tug of War Trivia">
 <meta property="og:description" content="Two teams, one rope, 30 seconds per category. The rarer your answer, the harder you pull. Free, no sign-up.">
 <meta property="og:type" content="website">
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#e8603c">
+<link rel="canonical" href="%ORIGIN%/">
+<meta property="og:url" content="%ORIGIN%/">
+<meta property="og:image" content="%ORIGIN%/og.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rare Rope: two teams pull a rope, rarer answers pull harder">
+<meta name="twitter:image" content="%ORIGIN%/og.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoGame","name":"Rare Rope","url":"%ORIGIN%/","description":"Free real-time team tug of war trivia in the browser. Type answers to a category; the rarer your answer, the harder your team pulls the rope. Quick match, private rooms with friends, and a daily challenge.","genre":["Trivia","Word game","Party game"],"gamePlatform":"Web browser","applicationCategory":"Game","operatingSystem":"Any","playMode":["MultiPlayer","SinglePlayer"],"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f6f4ef'/%3E%3Crect x='4' y='29' width='56' height='7' rx='3.5' fill='%23a37a3c'/%3E%3Ccircle cx='14' cy='20' r='8' fill='%230f9d8a'/%3E%3Ccircle cx='50' cy='20' r='8' fill='%23e8603c'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23d9382c' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E">
 <style>
 :root{--bg:#f6f4ef;--ink:#1d1b16;--mut:#6b675c;--card:#fff;--line:#e3dfd3;--a:#0f9d8a;--b:#e8603c}
@@ -87,6 +97,13 @@ button,input{font:inherit;color:inherit}
 .brk .chips{justify-content:center}
 .brk.ready .lbl,.brk.ready #brkMissed{display:none}.brk.ready .big{font-size:34px}
 .best{margin-top:10px;font-size:15px}
+.grid{display:inline-flex;flex-direction:column;gap:4px;margin:12px auto 0;text-align:left}
+.grid div{display:flex;gap:4px;align-items:center;min-height:16px}.grid i{display:inline-block;width:16px;height:16px;border-radius:4px}
+.grid span{font-size:11px;color:var(--mut);width:14px}
+.streak{font-weight:800;color:var(--b);font-size:14px;margin:2px 0 8px}
+.packs .btn.on{outline:2px solid var(--ink)}
+.about h2{font-size:18px;margin:0 0 6px}.about h3{font-size:15px;margin:14px 0 2px}.about p,.about li{font-size:14px;color:var(--mut);margin:4px 0}
+.about ol{padding-left:20px;margin:6px 0}
 .cols{display:grid;grid-template-columns:1.3fr 1fr;gap:12px}
 @media(max-width:560px){.cols{grid-template-columns:1fr}}
 .feed div,.lb div{font-size:14px;padding:3px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
@@ -128,7 +145,8 @@ button,input{font:inherit;color:inherit}
   <div class="lbl">Or join a friend</div>
   <div class="two"><input class="in" id="codeIn" maxlength="4" placeholder="CODE" autocomplete="off"><button class="btn" id="joinBtn">Join</button></div>
   <div class="err" id="homeErr" aria-live="polite"></div>
-  <div class="daily"><div class="lbl" style="margin-top:0">Today's daily challenge</div>
+  <div class="daily"><div class="lbl" style="margin-top:0" id="dailyHead">Today's daily challenge</div>
+    <div class="streak" id="streakLine"></div>
     <p class="sub" style="margin-bottom:6px">Solo run: the same 6 categories for everyone today. Score as many pull points as you can. Your first run each day goes on the leaderboard; later runs are practice.</p>
     <div class="lb" id="dailyTop"><div style="color:var(--mut)">Loading…</div></div></div>
 </section>
@@ -144,12 +162,14 @@ button,input{font:inherit;color:inherit}
   <div id="hostCtl">
     <div class="lbl">Bots (host)</div>
     <button class="btn ghost sm" id="addBotL">+ Bot on Teal</button><button class="btn ghost sm" id="addBotR">+ Bot on Coral</button><button class="btn ghost sm" id="delBot">Remove a bot</button>
+    <div class="lbl">Category pack</div><div class="packs" id="packBtns"></div>
     <div class="lbl">Bot level</div>
     <button class="btn ghost sm" data-lv="easy">Easy</button><button class="btn ghost sm" data-lv="normal">Normal</button><button class="btn ghost sm" data-lv="hard">Hard</button>
     <button class="btn" id="startBtn">Start the match</button>
     <div class="err" id="lobbyErr" style="color:var(--mut)"></div>
   </div>
   <div id="guestMsg" class="sub hide" style="text-align:center;margin-top:12px">Waiting for the host to start…</div>
+  <div id="packInfo" class="sub hide" style="text-align:center;margin:4px 0 0"></div>
   <button class="btn ghost" id="leaveBtn">Leave</button>
 </section>
 
@@ -172,9 +192,23 @@ button,input{font:inherit;color:inherit}
 
 <section class="card hide end" id="over">
   <div class="big" id="endTitle"></div><div class="sub" id="endSub"></div><div class="best" id="endBest"></div><div class="lb" id="endLb"></div><div class="hide" id="endBoardWrap" style="text-align:left"><div class="lbl">Today's top 10</div><div class="lb" id="endBoard"></div></div>
-  <button class="btn alt hide" id="shareBtn">Share my score</button>
+  <button class="btn alt hide" id="shareBtn">Share my grid</button>
   <button class="btn" id="againBtn">Play again</button>
   <button class="btn ghost" id="leaveBtn2">Leave</button>
+</section>
+<section class="card about" id="about">
+  <h2>How to play Rare Rope</h2>
+  <ol>
+    <li>Two teams, Teal and Coral, get the same category, like "Name a fruit".</li>
+    <li>Everyone types answers at the same time for 30 seconds. Every accepted answer pulls the rope toward your team right away.</li>
+    <li>Rarer answers pull harder: a common answer like "Apple" is +1, a legendary one like "Rambutan" is +9.</li>
+    <li>The first player to give an answer owns it. Repeat it and you pull nothing.</li>
+    <li>Drag the flag 40 steps into your end zone to win, or lead after 6 categories.</li>
+  </ol>
+  <h3>Is it free?</h3><p>Yes. No sign-up, no download. It runs in any browser on a phone or computer.</p>
+  <h3>Can I play with friends?</h3><p>Create a private room and send the invite link. Pick a category pack (food, animals, science, places, games and arts, or everyday stuff), add bots if your teams are uneven, and start. Great for classrooms, parties and team calls.</p>
+  <h3>What is the daily challenge?</h3><p>A solo run with the same 6 categories for everyone each day. Score as many points as you can, share your grid, and keep your streak going. A new one starts every day at midnight UTC.</p>
+  <h3>How is rarity decided?</h3><p>Each answer starts with an estimate of how many people would say it, then learns from what real players type. The more people give an answer, the less it pulls.</p>
 </section>
 </main>
 
@@ -188,7 +222,19 @@ function legend(){$("tierLegend").innerHTML=TIERS.map(t=>`<div style="background
 legend();
 const board=(rows,me)=>rows.length?rows.map((e,i)=>`<div${me&&e.nm===me?' style="font-weight:800"':""}><span>${i+1}. ${esc(e.nm)}</span><b>${e.sc}</b></div>`).join(""):'<div style="color:var(--mut)">Nobody has played today yet. Be first!</div>';
 function deviceId(){try{let d=localStorage.getItem("rr-dev");if(!d){d=[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,"0")).join("");localStorage.setItem("rr-dev",d)}return d}catch(e){return null}}
-function loadHome(){fetch("/api/home").then(r=>r.json()).then(d=>{d.pulls.forEach((p,i)=>TIERS[i][1]=p);legend();$("dailyTop").innerHTML=board(d.top,$("myName").value.trim());$("status").textContent=d.online>1?d.online+" playing now":"Live tug of war trivia"}).catch(()=>{$("dailyTop").innerHTML='<div style="color:var(--mut)">Leaderboard unavailable right now.</div>'})}
+/* Daily streak, kept in this browser: days in a row with a ranked daily run. */
+const SQ=["⬜","🟦","🟪","🟧","🟨"],dayAdd=(day,n)=>new Date(Date.parse(day+"T00:00:00Z")+n*864e5).toISOString().slice(0,10);
+function getStreak(){try{return JSON.parse(localStorage.getItem("rr-streak"))||{last:"",n:0}}catch(e){return{last:"",n:0}}}
+function streakNow(today){const s=getStreak();return s.last===today||s.last===dayAdd(today,-1)?s.n:0}
+function markDaily(day){const s=getStreak();if(s.last===day)return s.n;const n=s.last===dayAdd(day,-1)?s.n+1:1;try{localStorage.setItem("rr-streak",JSON.stringify({last:day,n}))}catch(e){}return n}
+let homeDay=null,homeNo=null;
+function nextDailyIn(){const t=new Date(),m=Date.UTC(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate()+1)-t;const h=Math.floor(m/36e5),mm=Math.floor(m%36e5/6e4);return h+"h "+mm+"m"}
+function dailyHome(){if(!homeDay)return;const done=getStreak().last===homeDay,n=streakNow(homeDay);
+  $("dailyBtn").textContent=done?"Daily #"+homeNo+" (practice)":"Play daily #"+homeNo;
+  $("dailyHead").textContent=done?"Daily #"+homeNo+" done · next one in "+nextDailyIn():"Daily #"+homeNo+" · new one in "+nextDailyIn();
+  $("streakLine").textContent=n?"🔥 "+n+"-day streak"+(done?"":". Play today to keep it!"):""}
+setInterval(()=>{if(!st)dailyHome()},30000);
+function loadHome(){fetch("/api/home").then(r=>r.json()).then(d=>{d.pulls.forEach((p,i)=>TIERS[i][1]=p);legend();homeDay=d.day;homeNo=d.no;dailyHome();$("dailyTop").innerHTML=board(d.top,$("myName").value.trim());$("status").textContent=d.online>1?d.online+" playing now":"Live tug of war trivia"}).catch(()=>{$("dailyTop").innerHTML='<div style="color:var(--mut)">Leaderboard unavailable right now.</div>'})}
 loadHome();
 try{const n=localStorage.getItem("rr-name");if(n)$("myName").value=n}catch(e){}
 
@@ -245,6 +291,7 @@ function handle(m){
     else if(m.taken){toast(m.name+" was already taken","bad");SFX.miss()}
     else{toast(m.name+": "+m.tier+" +"+m.pull+"!",null,TC[m.tier]);SFX.pull(m.tier);buzz(12+TIERS.findIndex(t=>t[0]===m.tier)*12)}
   }else if(m.t==="err"){waiting=false;retries=0;if(m.resume)clearSeat();$("homeErr").textContent=m.msg;st=null;render()}
+  else if(m.t==="left"&&!m.why&&st&&st.daily&&st.ph==="over"){clearSeat()} /* finished daily: keep the results up for sharing */
   else if(m.t==="left"){waiting=false;st=null;seenEv=null;clearSeat();if(m.why)$("homeErr").textContent=m.why;render()}
 }
 function leave(){wantLeave=true;waiting=false;clearTimeout(retryT);retries=0;clearSeat();send({t:"leave"});st=null;seenEv=null;lastPi=-1;render()}
@@ -265,16 +312,18 @@ $("addBotL").onclick=()=>send({t:"bot",add:true,tm:"L"});$("addBotR").onclick=()
 document.querySelectorAll("[data-lv]").forEach(b=>b.onclick=()=>send({t:"lvl",lv:b.dataset.lv}));
 $("shareBtn").onclick=async()=>{
   if(!st||!st.daily)return;const r=st.result||{score:st.s};
-  const txt="I pulled "+r.score+" points in the Rare Rope daily challenge ("+st.day+")"+(r.rank?", #"+r.rank+" today":"")+". Rarer answers pull harder. Can you beat me? "+location.origin;
-  try{if(navigator.share){await navigator.share({text:txt});return}await navigator.clipboard.writeText(txt);$("shareBtn").textContent="Copied! Paste it anywhere";setTimeout(()=>$("shareBtn").textContent="Share my score",2500)}
+  const n=streakNow(st.day),rows=(r.grid||[]).map(g=>g.length?g.map(t=>SQ[t]).join(""):"➖").join("\n");
+  const txt="Rare Rope Daily #"+(r.no||"")+"\n"+r.score+" points"+(r.rank?" · #"+r.rank+" today":"")+(n>1?" · 🔥"+n:"")+"\n"+rows+"\n"+location.origin;
+  try{if(navigator.share){await navigator.share({text:txt});return}await navigator.clipboard.writeText(txt);$("shareBtn").textContent="Copied! Paste it anywhere";setTimeout(()=>$("shareBtn").textContent="Share my grid",2500)}
   catch(e){if(e&&e.name!=="AbortError")prompt("Copy this:",txt)}};
 $("startBtn").onclick=()=>send({t:"start"});
+$("packBtns").addEventListener("click",e=>{const b=e.target.closest("[data-pack]");if(b)send({t:"pack",pack:b.dataset.pack})});
 $("againBtn").onclick=()=>{if(st&&st.daily){seenEv=null;lastPi=-1;st=null;wait("Starting today's challenge…");send({t:"daily"})}else if(st&&st.pub){seenEv=null;lastPi=-1;st=null;wait("Finding a match…");send({t:"quick"})}else send({t:"again"})};
 $("form").addEventListener("submit",ev=>{ev.preventDefault();const v=$("inp").value.trim();$("inp").value="";if(!v||!st||st.ph!=="play")return;send({t:"ans",text:v})});
 
 function toast(txt,kind,color){const f=$("fb");f.textContent=txt;f.style.color=color||(kind==="bad"?"#d9382c":"var(--ink)");clearTimeout(toastT);toastT=setTimeout(()=>{f.textContent=""},2500)}
 function shake(){const f=$("form");f.classList.remove("shake");void f.offsetWidth;f.classList.add("shake")}
-function show(id){["home","wait","lobby","play","brk","over"].forEach(x=>$(x).classList.toggle("hide",x!==id))}
+function show(id){["home","wait","lobby","play","brk","over"].forEach(x=>$(x).classList.toggle("hide",x!==id));$("about").classList.toggle("hide",id!=="home")}
 function mine(){return st&&st.pl.find(p=>p.id===st.you)}
 function setArena(s,lim,cL,cR){
   s=Math.max(-lim,Math.min(lim,s));const x=50-(s/lim)*46;$("knot").style.left=x+"%";
@@ -300,6 +349,8 @@ function render(){
     $("privHead").classList.toggle("hide",st.pub);$("pubHead").classList.toggle("hide",!st.pub);$("roomCode").textContent=st.code;
     $("rsL").innerHTML=teamList(st.pl,"L",st.you);$("rsR").innerHTML=teamList(st.pl,"R",st.you);
     $("hostCtl").classList.toggle("hide",!host);$("guestMsg").classList.toggle("hide",host||st.pub);$("swapBtn").classList.remove("hide");
+    if(st.packs){if(host)$("packBtns").innerHTML=Object.entries(st.packs).map(([k,v])=>`<button class="btn ghost sm${k===st.pack?" on":""}" data-pack="${esc(k)}" type="button">${esc(v)}</button>`).join("");
+      $("packInfo").textContent="Categories: "+(st.packs[st.pack]||"Everything");$("packInfo").classList.toggle("hide",host)}else $("packInfo").classList.add("hide");
     document.querySelectorAll("[data-lv]").forEach(b=>b.style.outline=b.dataset.lv===st.lv?"2px solid var(--ink)":"none");
     $("startBtn").disabled=!(cL>0&&cR>0);$("lobbyErr").textContent=(cL>0&&cR>0)?"":"Each team needs a player. Add a bot or wait for a friend.";
     return;
@@ -332,10 +383,12 @@ function render(){
   $("endBoardWrap").classList.toggle("hide",!st.daily);$("endLb").classList.toggle("hide",!!st.daily);
   if(st.daily){
     const r=st.result||{score:st.s};
-    $("endTitle").textContent="Daily score: "+r.score;
+    $("endTitle").textContent="Daily #"+(r.no||st.dno||"")+": "+r.score+" points";
+    if(r.ranked)markDaily(st.day);const sk=streakNow(st.day);
+    $("endBest").innerHTML=(sk?`<div class="streak">🔥 ${sk}-day streak</div>`:"")+`<div class="grid" aria-label="Your answers by rarity, one row per category">${(r.grid||[]).map((g,i)=>`<div><span>${i+1}</span>${g.length?g.map(t=>`<i style="background:${TIERS[t][2]}" title="${TIERS[t][0]}"></i>`).join(""):'<span style="width:auto">none</span>'}</div>`).join("")}</div>`;
     $("endSub").textContent=r.ranked===false?"Practice run: only your first run each day goes on the leaderboard.":r.rank?"You're #"+r.rank+" today. Come back tomorrow for new categories!":"Come back tomorrow for new categories!";
     $("endBoard").innerHTML=board(st.board||[],me&&me.nm);
-    $("againBtn").classList.remove("hide");$("againBtn").textContent="Try again";
+    $("againBtn").classList.remove("hide");$("againBtn").textContent="Practice again";$("shareBtn").textContent="Share my grid";
     return;
   }
   $("againBtn").textContent="Play again";

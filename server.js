@@ -7,7 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
-const { CATS, TIERS, tierOf, match, norm } = require("./data");
+const { CATS, TIERS, PACKS, tierOf, match, norm } = require("./data");
 
 const PORT = +process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
@@ -29,6 +29,9 @@ const BOT_NAMES = ["Bubbles", "Krill", "Finn", "Marlin", "Nemo", "Squid", "Pearl
 const clamp = v => Math.max(-LIM, Math.min(LIM, v));
 const now = () => Date.now();
 const today = () => new Date().toISOString().slice(0, 10); // daily challenge day, in UTC
+const DAILY_EPOCH = Date.UTC(2026, 11, 16); // daily #1 was 2026-12-16
+const dailyNo = day => 1 + Math.round((Date.parse(day + "T00:00:00Z") - DAILY_EPOCH) / 86400000);
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 /* ---------- live rarity statistics (persisted) ---------- */
@@ -125,7 +128,7 @@ class Room {
     this.players = new Map(); this.hostId = null;
     this.s = 0; this.o = []; this.pi = 0; this.cl = []; this.fd = []; this.evId = 0; this.tally = {};
     this.endAt = 0; this.lv = "normal"; this.countdownAt = 0; this.aloneAt = 0; this.overAt = 0;
-    this.lastSend = 0; this.changed = true; this.result = null; this.ranked = true; this.rev = null; this.breakUntil = 0; this.best = null;
+    this.lastSend = 0; this.changed = true; this.result = null; this.ranked = true; this.pack = "mixed"; this.rev = null; this.breakUntil = 0; this.best = null;
   }
   humans() { return [...this.players.values()].filter(p => !p.bot); }
   count(tm) { return [...this.players.values()].filter(p => p.tm === tm).length; }
@@ -162,11 +165,13 @@ class Room {
       }
       if (!this.count("L")) this.addBot("L");
       if (!this.count("R")) this.addBot("R");
-      this.o = [...CATS.keys()].sort(() => Math.random() - 0.5).slice(0, N_PROMPTS);
+      // private rooms can pick a category pack; everything else plays all categories
+      const pool = [...CATS.keys()].filter(i => this.pack === "mixed" || CATS[i].pack === this.pack);
+      this.o = shuffle(pool.length >= N_PROMPTS ? pool : [...CATS.keys()]).slice(0, N_PROMPTS);
     }
     // starts with a short "get ready" break (pi = -1, no round result); nextPrompt() then opens category 1
     this.ph = "break"; this.breakUntil = now() + READY_MS; this.s = 0; this.pi = -1; this.cl = []; this.fd = []; this.tally = {}; this.result = null; this.rev = null; this.best = null;
-    for (const p of this.players.values()) { p.sc = 0; p.rsc = 0; p.subs.clear(); }
+    for (const p of this.players.values()) { p.sc = 0; p.rsc = 0; p.hist = []; p.subs.clear(); }
     this.countdownAt = 0; this.aloneAt = 0; this.changed = true;
     return true;
   }
@@ -186,7 +191,8 @@ class Room {
     this.ph = "over"; this.overAt = now(); this.changed = true;
     if (this.daily) {
       const me = this.humans()[0];
-      if (me) this.result = { rank: me.sc > 0 && this.ranked ? recordDaily(this.day, me.nm, me.sc) : 0, score: me.sc, ranked: this.ranked };
+      if (me) this.result = { rank: me.sc > 0 && this.ranked ? recordDaily(this.day, me.nm, me.sc) : 0, score: me.sc, ranked: this.ranked,
+        no: dailyNo(this.day), grid: Array.from({ length: N_PROMPTS }, (_, i) => ((me.hist || [])[i] || []).slice(0, 12)), players: (daily[this.day] || []).length };
       log("daily", this.day, me ? me.nm : "?", "scored", me ? me.sc : 0, this.ranked ? "" : "(practice)");
       return;
     }
@@ -237,6 +243,7 @@ class Room {
       // the daily has no opponent, so the "rope" is just a running score with no end line
       this.s = this.daily ? this.s + pull : clamp(this.s + (p.tm === "L" ? pull : -pull));
       p.sc += pull; p.rsc = (p.rsc || 0) + pull;
+      if (!p.bot && this.pi >= 0) { p.hist = p.hist || []; (p.hist[this.pi] = p.hist[this.pi] || []).push(TIERS.indexOf(tier)); } // for the daily share grid
       if (!p.bot) { const t = (this.tally[tier.name] = this.tally[tier.name] || { n: 0, pts: 0 }); t.n++; t.pts += pull; }
     }
     this.fd.unshift({ id: ++this.evId, nm: p.nm, name: entry.name, p: pull, tm: p.tm, tr: tier.name });
@@ -311,7 +318,8 @@ class Room {
       cl: this.cl.map(c => [c.n, c.tm, c.p, c.tr]),
       fd: this.fd.map(f => [f.id, f.nm, f.name, f.p, f.tm, f.tr]),
       pl: [...this.players.values()].map(x => ({ id: x.id, nm: x.nm, tm: x.tm, sc: x.sc, bot: x.bot, off: !!x.goneAt })),
-      you: p.id, rk: p.key, mr: p.rsc || 0, host: this.hostId, lv: this.lv,
+      you: p.id, rk: p.key, mr: p.rsc || 0, host: this.hostId, lv: this.lv, pack: this.pack, packs: this.pub || this.daily ? null : PACKS,
+      dno: this.daily && this.day ? dailyNo(this.day) : null,
       day: this.day, result: this.result, ranked: this.ranked, board: this.daily && this.ph === "over" ? dailyTop(this.day) : null,
     };
   }
@@ -421,22 +429,43 @@ function onMessage(ws, m) {
       if (m.add && (m.tm === "L" || m.tm === "R")) r.addBot(m.tm);
       else { const b = [...r.players.values()].filter(x => x.bot).pop(); if (b) { r.players.delete(b.id); r.changed = true; } }
     } break;
+    case "pack": if (p && !r.pub && !r.daily && r.hostId === p.id && r.ph === "lobby" && PACKS[m.pack]) { r.pack = m.pack; r.changed = true; } break;
     case "lvl": if (p && !r.pub && r.hostId === p.id && ["easy", "normal", "hard"].includes(m.lv)) { r.lv = m.lv; r.changed = true; } break;
   }
 }
 
 const INDEX = path.join(__dirname, "public", "index.html");
 const ADMIN_KEY = process.env.RR_ADMIN_KEY || "";
+/* Public address used in link previews, sitemap and the page's canonical link. Set RR_PUBLIC_URL if you use your own domain. */
+const PUBLIC_URL = (process.env.RR_PUBLIC_URL || "").replace(/\/+$/, "");
+function origin(req) {
+  if (PUBLIC_URL) return PUBLIC_URL;
+  const host = String(req.headers.host || "localhost").replace(/[^a-zA-Z0-9.:-]/g, "");
+  const proto = req.headers["x-forwarded-proto"] === "https" || /onrender\.com$/.test(host) ? "https" : "http";
+  return proto + "://" + host;
+}
+const STATIC = { "/og.png": ["og.png", "image/png"], "/icon-192.png": ["icon-192.png", "image/png"], "/icon-512.png": ["icon-512.png", "image/png"],
+  "/manifest.webmanifest": ["manifest.webmanifest", "application/manifest+json"] };
 function json(res, obj) { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-cache" }); res.end(JSON.stringify(obj)); }
 const server = http.createServer((req, res) => {
   const url = req.url.split("?")[0];
   if (url === "/health") { res.writeHead(200); return res.end("ok"); }
   if (url === "/") {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
-    return fs.createReadStream(INDEX).pipe(res);
+    return res.end(fs.readFileSync(INDEX, "utf8").split("%ORIGIN%").join(origin(req)));
+  }
+  if (STATIC[url]) {
+    const [file, type] = STATIC[url];
+    res.writeHead(200, { "Content-Type": type, "Cache-Control": "public, max-age=86400" });
+    return fs.createReadStream(path.join(__dirname, "public", file)).pipe(res);
+  }
+  if (url === "/robots.txt") { res.writeHead(200, { "Content-Type": "text/plain" }); return res.end("User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: " + origin(req) + "/sitemap.xml\n"); }
+  if (url === "/sitemap.xml") {
+    res.writeHead(200, { "Content-Type": "application/xml" });
+    return res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin(req)}/</loc><changefreq>daily</changefreq></url></urlset>\n`);
   }
   // what the home page needs: current pull values and today's daily leaderboard
-  if (url === "/api/home") return json(res, { pulls: TIERS.map(t => t.pull), lim: LIM, day: today(), top: dailyTop(today()), players: (daily[today()] || []).length, online: wss.clients.size });
+  if (url === "/api/home") return json(res, { pulls: TIERS.map(t => t.pull), lim: LIM, day: today(), top: dailyTop(today()), players: (daily[today()] || []).length, online: wss.clients.size, no: dailyNo(today()) });
   // playtest report: where human points came from since the last restart
   if (url === "/api/balance") return json(res, { ...balance, lim: LIM, pulls: Object.fromEntries(TIERS.map(t => [t.name, t.pull])) });
   // owner only: answers players typed that are not on the lists, most common first. Needs RR_ADMIN_KEY set on the host;
