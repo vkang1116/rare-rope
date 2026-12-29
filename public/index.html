@@ -100,6 +100,12 @@ button,input{font:inherit;color:inherit}
 .grid{display:inline-flex;flex-direction:column;gap:4px;margin:12px auto 0;text-align:left}
 .grid div{display:flex;gap:4px;align-items:center;min-height:16px}.grid i{display:inline-block;width:16px;height:16px;border-radius:4px}
 .grid span{font-size:11px;color:var(--mut);width:14px}
+.tdot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}.tdot.L{background:var(--a)}.tdot.R{background:var(--b)}
+.isbot{color:var(--mut);font-weight:400;font-size:12px}
+.chal{background:#fff6d8;border:1px solid #f0d77a;border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:14px;font-weight:600;text-align:center}
+.next{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:8px}
+#endMore{margin:0 0 10px;padding-top:10px}
+.next .sub{margin:0}
 .streak{font-weight:800;color:var(--b);font-size:14px;margin:2px 0 8px}
 .packs .btn.on{outline:2px solid var(--ink)}
 .about h2{font-size:18px;margin:0 0 6px}.about h3{font-size:15px;margin:14px 0 2px}.about p,.about li{font-size:14px;color:var(--mut);margin:4px 0}
@@ -134,6 +140,7 @@ button,input{font:inherit;color:inherit}
 <div class="lead" id="lead" aria-live="polite"></div>
 
 <section class="card" id="home">
+  <div class="chal hide" id="chalBanner" role="status"></div>
   <h2>Live team tug of war</h2>
   <p class="sub">Everyone types answers at the same time. Every accepted answer pulls the rope right away: rarer answers pull harder. The first person to claim an answer owns it, so repeats pull nothing.</p>
   <div class="tiers" id="tierLegend"></div>
@@ -191,9 +198,10 @@ button,input{font:inherit;color:inherit}
 </section>
 
 <section class="card hide end" id="over">
-  <div class="big" id="endTitle"></div><div class="sub" id="endSub"></div><div class="best" id="endBest"></div><div class="lb" id="endLb"></div><div class="hide" id="endBoardWrap" style="text-align:left"><div class="lbl">Today's top 10</div><div class="lb" id="endBoard"></div></div>
+  <div class="big" id="endTitle"></div><div class="sub" id="endSub"></div><div class="best" id="endBest"></div><div class="lb" id="endLb"></div><div class="next hide" id="endNext"></div><div class="hide" id="endBoardWrap" style="text-align:left"><div class="lbl">Today's top 10</div><div class="lb" id="endBoard"></div></div>
   <button class="btn alt hide" id="shareBtn">Share my grid</button>
   <button class="btn" id="againBtn">Play again</button>
+  <div class="next hide" id="endMore"></div>
   <button class="btn ghost" id="leaveBtn2">Leave</button>
 </section>
 <section class="card about" id="about">
@@ -228,13 +236,20 @@ function getStreak(){try{return JSON.parse(localStorage.getItem("rr-streak"))||{
 function streakNow(today){const s=getStreak();return s.last===today||s.last===dayAdd(today,-1)?s.n:0}
 function markDaily(day){const s=getStreak();if(s.last===day)return s.n;const n=s.last===dayAdd(day,-1)?s.n+1:1;try{localStorage.setItem("rr-streak",JSON.stringify({last:day,n}))}catch(e){}return n}
 let homeDay=null,homeNo=null;
+/* Challenge links (/?c=SCORE&d=DAILYNO) from a shared grid: show the target, compare at the end. Only numbers are read from the link. */
+function getChal(){try{return JSON.parse(sessionStorage.getItem("rr-chal"))}catch(e){return null}}
+(()=>{const q=new URLSearchParams(location.search),c=parseInt(q.get("c"),10),d=parseInt(q.get("d"),10);
+  if(c>=0&&c<1000&&d>0&&d<100000){try{sessionStorage.setItem("rr-chal",JSON.stringify({c,d}))}catch(e){}history.replaceState(null,"",location.pathname)}})();
+function chalBanner(){const ch=getChal(),el=$("chalBanner");if(!ch||!homeNo){el.classList.add("hide");return}
+  el.textContent=ch.d===homeNo?"🎯 A friend scored "+ch.c+" on Daily #"+ch.d+". Can you beat it? Press Play daily.":"A friend challenged you on Daily #"+ch.d+". That one has ended, but today's Daily #"+homeNo+" is open!";
+  el.classList.remove("hide")}
 function nextDailyIn(){const t=new Date(),m=Date.UTC(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate()+1)-t;const h=Math.floor(m/36e5),mm=Math.floor(m%36e5/6e4);return h+"h "+mm+"m"}
 function dailyHome(){if(!homeDay)return;const done=getStreak().last===homeDay,n=streakNow(homeDay);
   $("dailyBtn").textContent=done?"Daily #"+homeNo+" (practice)":"Play daily #"+homeNo;
   $("dailyHead").textContent=done?"Daily #"+homeNo+" done · next one in "+nextDailyIn():"Daily #"+homeNo+" · new one in "+nextDailyIn();
   $("streakLine").textContent=n?"🔥 "+n+"-day streak"+(done?"":". Play today to keep it!"):""}
 setInterval(()=>{if(!st)dailyHome()},30000);
-function loadHome(){fetch("/api/home").then(r=>r.json()).then(d=>{d.pulls.forEach((p,i)=>TIERS[i][1]=p);legend();homeDay=d.day;homeNo=d.no;dailyHome();$("dailyTop").innerHTML=board(d.top,$("myName").value.trim());$("status").textContent=d.online>1?d.online+" playing now":"Live tug of war trivia"}).catch(()=>{$("dailyTop").innerHTML='<div style="color:var(--mut)">Leaderboard unavailable right now.</div>'})}
+function loadHome(){fetch("/api/home").then(r=>r.json()).then(d=>{d.pulls.forEach((p,i)=>TIERS[i][1]=p);legend();homeDay=d.day;homeNo=d.no;dailyHome();chalBanner();$("dailyTop").innerHTML=board(d.top,$("myName").value.trim());$("status").textContent=d.online>1?d.online+" playing now":"Live tug of war trivia"}).catch(()=>{$("dailyTop").innerHTML='<div style="color:var(--mut)">Leaderboard unavailable right now.</div>'})}
 loadHome();
 try{const n=localStorage.getItem("rr-name");if(n)$("myName").value=n}catch(e){}
 
@@ -263,7 +278,7 @@ function tryResume(){
 
 function send(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
 function connect(then,isRetry){
-  if(ws&&ws.readyState===1){then();return}
+  if(ws&&ws.readyState===1){wantLeave=false;then();return}
   clearTimeout(retryT);
   const nm=($("myName").value.trim()||"").slice(0,12);
   try{localStorage.setItem("rr-name",nm)}catch(e){}
@@ -296,7 +311,7 @@ function handle(m){
 }
 function leave(){wantLeave=true;waiting=false;clearTimeout(retryT);retries=0;clearSeat();send({t:"leave"});st=null;seenEv=null;lastPi=-1;render()}
 $("quickBtn").onclick=()=>{wait("Finding a match…");connect(()=>send({t:"quick"}))};
-$("dailyBtn").onclick=()=>{wait("Starting today's challenge…");connect(()=>send({t:"daily"}))};
+$("dailyBtn").onclick=()=>{if(homeDay)try{localStorage.setItem("rr-daily-start",homeDay)}catch(e){}wait("Starting today's challenge…");connect(()=>send({t:"daily"}))};
 $("createBtn").onclick=()=>{wait("Creating room…");connect(()=>send({t:"create"}))};
 $("myName").addEventListener("keydown",e=>{if(e.key==="Enter")$("quickBtn").click()});
 $("joinBtn").onclick=join;$("codeIn").addEventListener("keydown",e=>{if(e.key==="Enter")join()});
@@ -313,10 +328,11 @@ document.querySelectorAll("[data-lv]").forEach(b=>b.onclick=()=>send({t:"lvl",lv
 $("shareBtn").onclick=async()=>{
   if(!st||!st.daily)return;const r=st.result||{score:st.s};
   const n=streakNow(st.day),rows=(r.grid||[]).map(g=>g.length?g.map(t=>SQ[t]).join(""):"➖").join("\n");
-  const txt="Rare Rope Daily #"+(r.no||"")+"\n"+r.score+" points"+(r.rank?" · #"+r.rank+" today":"")+(n>1?" · 🔥"+n:"")+"\n"+rows+"\n"+location.origin;
+  const txt="Rare Rope Daily #"+(r.no||"")+"\n"+r.score+" points"+(r.rank?" · #"+r.rank+" today":"")+(n>1?" · 🔥"+n:"")+(r.pct!=null&&r.ranked?"\nBetter than "+r.pct+"% of players":"")+"\n"+rows+"\nCan you beat me? "+location.origin+"/?c="+r.score+"&d="+(r.no||"");
   try{if(navigator.share){await navigator.share({text:txt});return}await navigator.clipboard.writeText(txt);$("shareBtn").textContent="Copied! Paste it anywhere";setTimeout(()=>$("shareBtn").textContent="Share my grid",2500)}
   catch(e){if(e&&e.name!=="AbortError")prompt("Copy this:",txt)}};
 $("startBtn").onclick=()=>send({t:"start"});
+$("endMore").addEventListener("click",e=>{const b=e.target.closest("[data-next]");if(!b)return;leave();$(b.dataset.next==="daily"?"dailyBtn":"createBtn").click()});
 $("packBtns").addEventListener("click",e=>{const b=e.target.closest("[data-pack]");if(b)send({t:"pack",pack:b.dataset.pack})});
 $("againBtn").onclick=()=>{if(st&&st.daily){seenEv=null;lastPi=-1;st=null;wait("Starting today's challenge…");send({t:"daily"})}else if(st&&st.pub){seenEv=null;lastPi=-1;st=null;wait("Finding a match…");send({t:"quick"})}else send({t:"again"})};
 $("form").addEventListener("submit",ev=>{ev.preventDefault();const v=$("inp").value.trim();$("inp").value="";if(!v||!st||st.ph!=="play")return;send({t:"ans",text:v})});
@@ -333,7 +349,8 @@ function setArena(s,lim,cL,cR){
 }
 function floatPull(tm,p,s,lim){s=Math.max(-lim,Math.min(lim,s));const d=document.createElement("div");d.className="fl";d.textContent="+"+p;d.style.left=(50-(s/lim)*46)+"%";d.style.color=tm==="L"?"var(--a)":"var(--b)";document.querySelector(".arena").appendChild(d);setTimeout(()=>d.remove(),1000)}
 const teamList=(pl,t,you)=>pl.filter(p=>p.tm===t).map(p=>`<div class="p${p.id===you?" you":""}">${esc(p.nm)}${p.bot?" (bot)":""}${p.id===you?" (you)":""}</div>`).join("")||'<div class="p" style="color:var(--mut)">empty</div>';
-const lb=(el,pl)=>{const rows=[...pl].filter(p=>p.sc>0).sort((a,b)=>b.sc-a.sc).slice(0,5);el.innerHTML=rows.length?rows.map(p=>`<div><span>${esc(p.nm)}${p.off?" (reconnecting)":""}</span><b>${p.sc}</b></div>`).join(""):'<div style="color:var(--mut)">No pulls yet</div>'};
+const BOT=' <span class="isbot">(bot)</span>';
+const lb=(el,pl,n=5)=>{const you=st&&st.you,rows=[...pl].filter(p=>p.sc>0||p.id===you).sort((a,b)=>b.sc-a.sc||(a.id===you?-1:b.id===you?1:0)).slice(0,n);el.innerHTML=rows.length?rows.map(p=>`<div${st&&p.id===st.you?' style="font-weight:800"':""}><span><i class="tdot ${p.tm}"></i>${esc(p.nm)}${p.bot?BOT:""}${p.off?" (reconnecting)":""}</span><b>${p.sc}</b></div>`).join(""):'<div style="color:var(--mut)">No pulls yet</div>'};
 
 function render(){
   if(!st){
@@ -360,7 +377,8 @@ function render(){
     $("roundLbl").textContent="Category "+(st.pi+1)+" / "+st.np+(st.daily?(st.ranked===false?"  ·  Daily practice run":"  ·  Daily challenge"):me?"  ·  You: Team "+TEAM[me.tm]:"");
     if(st.pi!==lastPi){lastPi=st.pi;$("catName").classList.remove("flash");void $("catName").offsetWidth;$("catName").classList.add("flash");$("inp").focus()}
     $("claimed").innerHTML=st.cl.map(c=>`<span class="chip ${c[1]}" style="background:${TC[c[3]]||"#7d7868"}" title="${esc(c[3])}">${esc(c[0])} +${+c[2]}</span>`).join("")||'<span style="color:var(--mut);font-size:13px">Nothing yet. Be first!</span>';
-    $("feed").innerHTML=st.fd.map(f=>`<div class="${f[4]}${f[3]?"":" dead"}"${me&&f[1]===me.nm?' style="font-weight:800"':""}><span>${esc(f[1])}: ${esc(f[2])}</span><b style="color:${f[3]?TC[f[5]]||"inherit":"inherit"}">${f[3]?"+"+f[3]:"taken"}</b></div>`).join("")||'<div style="color:var(--mut)">Waiting for the first pull…</div>';
+    const bots=new Set(st.pl.filter(p=>p.bot).map(p=>p.id));
+    $("feed").innerHTML=st.fd.map(f=>`<div class="${f[4]}${f[3]?"":" dead"}"${f[6]===st.you?' style="font-weight:800"':""}><span>${esc(f[1])}${bots.has(f[6])?BOT:""}: ${esc(f[2])}</span><b style="color:${f[3]?TC[f[5]]||"inherit":"inherit"}">${f[3]?"+"+f[3]:"taken"}</b></div>`).join("")||'<div style="color:var(--mut)">Waiting for the first pull…</div>';
     lb($("lb"),st.pl);
     for(const f of st.fd){if(!seenEv.has(f[0])){seenEv.add(f[0]);if(f[3]>0)floatPull(f[4],f[3],st.s,st.lim)}}
     return;
@@ -386,7 +404,9 @@ function render(){
     $("endTitle").textContent="Daily #"+(r.no||st.dno||"")+": "+r.score+" points";
     if(r.ranked)markDaily(st.day);const sk=streakNow(st.day);
     $("endBest").innerHTML=(sk?`<div class="streak">🔥 ${sk}-day streak</div>`:"")+`<div class="grid" aria-label="Your answers by rarity, one row per category">${(r.grid||[]).map((g,i)=>`<div><span>${i+1}</span>${g.length?g.map(t=>`<i style="background:${TIERS[t][2]}" title="${TIERS[t][0]}"></i>`).join(""):'<span style="width:auto">none</span>'}</div>`).join("")}</div>`;
-    $("endSub").textContent=r.ranked===false?"Practice run: only your first run each day goes on the leaderboard.":r.rank?"You're #"+r.rank+" today. Come back tomorrow for new categories!":"Come back tomorrow for new categories!";
+    $("endMore").classList.add("hide");const ch=getChal();$("endNext").classList.toggle("hide",!(ch&&ch.d===r.no));
+    if(ch&&ch.d===r.no)$("endNext").innerHTML=`<div class="chal" style="margin:0">${r.score>ch.c?"🏆 You beat your friend's "+ch.c+"!":r.score===ch.c?"🤝 You tied your friend's "+ch.c+".":"Your friend still leads: "+ch.c+" vs "+r.score+". Try again in practice!"}</div>`;
+    $("endSub").textContent=(r.pct!=null&&r.ranked?"Better than "+r.pct+"% of today's players. ":"")+(r.ranked===false?"Practice run: only your first run each day goes on the leaderboard.":r.rank?"You're #"+r.rank+" today. Come back tomorrow for new categories!":"Come back tomorrow for new categories!");
     $("endBoard").innerHTML=board(st.board||[],me&&me.nm);
     $("againBtn").classList.remove("hide");$("againBtn").textContent="Practice again";$("shareBtn").textContent="Share my grid";
     return;
@@ -395,8 +415,15 @@ function render(){
   const w=st.s>0?"L":st.s<0?"R":null;
   $("endTitle").textContent=!w?"Dead heat!":(me&&me.tm===w)?"Your team wins!":"Team "+TEAM[w]+" wins";
   $("endSub").textContent=!w?"Nobody could budge the rope.":Math.abs(st.s)>=st.lim?"They dragged the flag across the line.":"Ahead on the rope after "+st.np+" categories.";
-  lb($("endLb"),st.pl);
+  lb($("endLb"),st.pl,8);
   $("againBtn").classList.toggle("hide",!st.pub&&st.host!==st.you);
+  /* what next: the daily (if not played today) and, after a public match, playing with friends */
+  let started="";try{started=localStorage.getItem("rr-daily-start")||""}catch(e){}
+  const dailyLeft=homeDay&&getStreak().last!==homeDay&&started!==homeDay;
+  $("endNext").classList.add("hide");
+  $("endMore").innerHTML=(dailyLeft?`<p class="sub">Today's daily challenge is waiting: 6 categories, one shot at the leaderboard.</p><button class="btn alt" type="button" data-next="daily">Play daily #${homeNo}</button>`:"")
+    +(st.pub?`<button class="btn ghost" type="button" data-next="friends">Play with friends instead</button>`:"");
+  $("endMore").classList.toggle("hide",!$("endMore").innerHTML);
 }
 setInterval(()=>{
   if(!st)return;const el=Date.now()-recvAt;
