@@ -101,6 +101,7 @@ async function until(fn, ms = 5000, what = "condition") { const t = Date.now(); 
   await until(() => d.st.ph === "over" && d.st.result, 20000, "daily end");
   assert(d.st.result.score >= 4 && d.st.result.rank >= 1 && d.st.board.some(e => e.nm === "Daisy")); pass("daily ends with a score, a rank and today's leaderboard (#" + d.st.result.rank + ")");
   const gr = d.st.result.grid; assert(d.st.result.no === home.no && gr.length === 6 && gr[0].length === 1 && gr[0][0] >= 2); pass("daily result has the puzzle number and a share grid of answer rarities");
+  assert(d.st.result.pct === null); pass("daily percentile stays hidden until enough people have played");
   const home2 = JSON.parse(await get("/api/home"));
   assert(home2.top.some(e => e.nm === "Daisy")); pass("home page shows the daily leaderboard"); d.ws.close(); d2.ws.close();
 

@@ -98,6 +98,12 @@ function claimDailyRun(day, dev) {
   if (list.length < 100000) list.push(dev);
   dirty = true; return true;
 }
+/* Share of today's other ranked players this score beats (0-100), or null until there are 5 others to compare with. */
+function dailyPct(day, nm, sc) {
+  const others = (daily[day] || []).filter(e => e.nm.toLowerCase() !== String(nm).toLowerCase());
+  if (others.length < 5 || sc <= 0) return null;
+  return Math.round(100 * others.filter(e => e.sc < sc).length / others.length);
+}
 function dailyTop(day, n = 10) { return (daily[day] || []).slice(0, n); }
 function recordDaily(day, nm, sc) {
   const list = (daily[day] = daily[day] || []);
@@ -192,7 +198,7 @@ class Room {
     if (this.daily) {
       const me = this.humans()[0];
       if (me) this.result = { rank: me.sc > 0 && this.ranked ? recordDaily(this.day, me.nm, me.sc) : 0, score: me.sc, ranked: this.ranked,
-        no: dailyNo(this.day), grid: Array.from({ length: N_PROMPTS }, (_, i) => ((me.hist || [])[i] || []).slice(0, 12)), players: (daily[this.day] || []).length };
+        no: dailyNo(this.day), grid: Array.from({ length: N_PROMPTS }, (_, i) => ((me.hist || [])[i] || []).slice(0, 12)), pct: dailyPct(this.day, me.nm, me.sc) };
       log("daily", this.day, me ? me.nm : "?", "scored", me ? me.sc : 0, this.ranked ? "" : "(practice)");
       return;
     }
@@ -246,7 +252,7 @@ class Room {
       if (!p.bot && this.pi >= 0) { p.hist = p.hist || []; (p.hist[this.pi] = p.hist[this.pi] || []).push(TIERS.indexOf(tier)); } // for the daily share grid
       if (!p.bot) { const t = (this.tally[tier.name] = this.tally[tier.name] || { n: 0, pts: 0 }); t.n++; t.pts += pull; }
     }
-    this.fd.unshift({ id: ++this.evId, nm: p.nm, name: entry.name, p: pull, tm: p.tm, tr: tier.name });
+    this.fd.unshift({ id: ++this.evId, nm: p.nm, name: entry.name, p: pull, tm: p.tm, tr: tier.name, pid: p.id });
     if (this.fd.length > 6) this.fd.length = 6;
     this.changed = true;
     if (!this.daily && Math.abs(this.s) >= LIM) this.finish();
@@ -316,7 +322,7 @@ class Room {
       best: this.ph === "over" && this.best ? { name: this.best.name, tier: this.best.tier, p: this.best.p, nm: this.best.nm, tm: this.best.tm } : null,
       cd: this.countdownAt ? Math.max(0, this.countdownAt - t) : null,
       cl: this.cl.map(c => [c.n, c.tm, c.p, c.tr]),
-      fd: this.fd.map(f => [f.id, f.nm, f.name, f.p, f.tm, f.tr]),
+      fd: this.fd.map(f => [f.id, f.nm, f.name, f.p, f.tm, f.tr, f.pid]), // [event id, name, answer, pull, team, tier, player id]
       pl: [...this.players.values()].map(x => ({ id: x.id, nm: x.nm, tm: x.tm, sc: x.sc, bot: x.bot, off: !!x.goneAt })),
       you: p.id, rk: p.key, mr: p.rsc || 0, host: this.hostId, lv: this.lv, pack: this.pack, packs: this.pub || this.daily ? null : PACKS,
       dno: this.daily && this.day ? dailyNo(this.day) : null,
